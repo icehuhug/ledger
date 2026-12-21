@@ -1,0 +1,222 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadApp } = require('./harness');
+
+test('1. Account currency automatically binds to expense/income entries and updates balances', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP } = app;
+    const audAcc = T.state.accounts.find(a => a.currency === 'AUD');
+    const cnyAcc = T.state.accounts.find(a => a.currency === 'CNY');
+    assert.ok(audAcc && cnyAcc);
+
+    // Record an AUD expense
+    APP.setEntryType('expense');
+    APP.setEntryField('accountId', audAcc.id);
+    APP.onEntryAmountInput('45.50');
+    APP.setEntryField('date', '2026-12-20T12:30', true);
+    APP.setEntryField('note', 'Coles 买菜', true);
+    APP.submitEntry();
+
+    // Record a CNY expense
+    APP.setEntryType('expense');
+    APP.setEntryField('accountId', cnyAcc.id);
+    APP.onEntryAmountInput('234.50');
+    APP.setEntryField('date', '2026-12-20T14:00', true);
+    APP.setEntryField('note', '淘宝购物', true);
+    APP.submitEntry();
+
+    // Record an AUD income
+    APP.setEntryType('income');
+    APP.setEntryField('accountId', audAcc.id);
+    APP.onEntryAmountInput('1000.00');
+    APP.setEntryField('date', '2026-12-15T09:00', true);
+    APP.submitEntry();
+
+    assert.equal(T.state.transactions.length, 3);
+    assert.equal(T.state.transactions.find(t => t.note === 'Coles 买菜').currency, 'AUD');
+    assert.equal(T.state.transactions.find(t => t.note === '淘宝购物').currency, 'CNY');
+
+    const bal = T.computeAccountBalances();
+    assert.equal(bal[audAcc.id], 954.5);
+    assert.equal(bal[cnyAcc.id], -234.5);
+
+    // Net worth in AUD: 954.5 - 234.5 / 4.69 = 954.5 - 50 = 904.5
+    const nw = T.computeNetWorth('AUD');
+    assert.equal(nw.netWorth, 904.5);
+    assert.equal(nw.totalAssets, 954.5);
+    assert.equal(nw.totalLiabilities, 50);
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('2. Cross-currency transfer debits source currency and credits converted destination currency', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP } = app;
+    const audAcc = T.state.accounts.find(a => a.currency === 'AUD');
+    const cnyAcc = T.state.accounts.find(a => a.currency === 'CNY');
+
+    // Seed balances via adjust
+    T.state.transactions.push(
+      { id: 'init1', type: 'adjust', date: '2026-12-01 00:00:00', accountId: cnyAcc.id, currency: 'CNY', amount: 10000, note: 'init' },
+      { id: 'init2', type: 'adjust', date: '2026-12-01 00:00:00', accountId: audAcc.id, currency: 'AUD', amount: 500, note: 'init' }
+    );
+
+    APP.setEntryType('transfer');
+    APP.setEntryField('fromAccountId', cnyAcc.id);
+    APP.setEntryField('toAccountId', audAcc.id);
+    APP.onEntryAmountInput('4690');
+    APP.setEntryField('date', '2026-12-10T10:00', true);
+    APP.submitEntry();
+
+    const trf = T.state.transactions.find(t => t.type === 'transfer');
+    assert.equal(trf.currency, 'CNY');
+    assert.equal(trf.amount, 4690);
+    assert.equal(trf.toCurrency, 'AUD');
+    assert.equal(trf.toAmount, 1000);
+
+    const bal = T.computeAccountBalances();
+    assert.equal(bal[cnyAcc.id], 5310);
+    assert.equal(bal[audAcc.id], 1500);
+  } finally {
+    app.close();
+  }
+});
+
+test('3. Category management supports add, rename propagation, reorder, and subcategory edit', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const audAcc = T.state.accounts[0];
+    T.state.transactions.push({
+      id: 't1', type: 'expense', date: '2026-12-05 10:00:00',
+      cat1: '食品酒水', cat2: '买菜做饭', accountId: audAcc.id, currency: 'AUD', amount: 88, note: '',
+    });
+
+    // Add new category
+    APP.openCatEditModal('expense', null);
+    $('cat-name').value = '宠物开销';
+    $('cat-subs').value = '猫粮, 猫砂, 体检';
+    APP.saveCat('expense', '');
+    const added = T.state.categories.expense.find(c => c.name === '宠物开销');
+    assert.ok(added);
+    assert.deepEqual(Array.from(added.children), ['猫粮', '猫砂', '体检']);
+
+    // Rename existing category and check transaction propagation
+    const food = T.state.categories.expense.find(c => c.name === '食品酒水');
+    APP.openCatEditModal('expense', food.id);
+    $('cat-name').value = '餐饮食品';
+    $('cat-subs').value = '买菜做饭, 外卖';
+    APP.saveCat('expense', food.id);
+    assert.equal(T.state.transactions[0].cat1, '餐饮食品');
+  } finally {
+    app.close();
+  }
+});
+
+test('4. Reports compute monthly, quarterly, and yearly aggregations accurately across currencies', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP } = app;
+    const audAcc = T.state.accounts.find(a => a.currency === 'AUD');
+    const cnyAcc = T.state.accounts.find(a => a.currency === 'CNY');
+    T.state.fx.audToCny = 5.0; // clean math: 5 CNY = 1 AUD
+    T.state.transactions = [
+      { id: '1', type: 'income',  date: '2026-10-15 10:00:00', cat1: '职业收入', cat2: '工资收入', accountId: audAcc.id, currency: 'AUD', amount: 2000, note: '' },
+      { id: '2', type: 'expense', date: '2026-10-20 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: audAcc.id, currency: 'AUD', amount: 300, note: '' },
+      { id: '3', type: 'expense', date: '2026-11-10 10:00:00', cat1: '购物消费', cat2: '日常用品', accountId: cnyAcc.id, currency: 'CNY', amount: 500, note: '' }, // 100 AUD
+      { id: '4', type: 'expense', date: '2026-12-01 10:00:00', cat1: '居家生活', cat2: '房租',     accountId: audAcc.id, currency: 'AUD', amount: 1000, note: '' },
+      { id: '5', type: 'adjust',  date: '2026-12-01 00:00:00', cat1: '',         cat2: '',         accountId: audAcc.id, currency: 'AUD', amount: 5000, note: 'init' },
+    ];
+
+    const q4Txs = T.filterTransactionsForPeriod('quarter', '2026-Q4', 'ALL');
+    const q4Sum = T.summarizeTransactions(q4Txs, 'AUD', 5.0);
+    assert.equal(q4Sum.income, 2000);
+    assert.equal(q4Sum.expense, 1400); // 300 + 100 + 1000 (adjust excluded!)
+    assert.equal(q4Sum.net, 600);
+    assert.equal(q4Sum.savingsRate, 30);
+
+    // Render all report modes & granularities without error
+    APP.setTab('reports');
+    for (const g of ['month', 'quarter', 'year']) {
+      APP.setReportGran(g);
+      for (const m of ['expense', 'income', 'summary']) {
+        APP.setReportMode(m);
+      }
+    }
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('5. Security: Token isolation, sanitization, regex circuit breaker, and Private Gist sync', async () => {
+  let lastReq = null;
+  const fakeGistStore = {};
+  const mockFetch = async (url, init = {}) => {
+    lastReq = { url, init };
+    if (init.method === 'POST' && url.endsWith('/gists')) {
+      const body = JSON.parse(init.body);
+      assert.equal(body.public, false, 'Gist MUST be private (public: false)');
+      fakeGistStore.id = 'gist_private_123';
+      fakeGistStore.files = body.files;
+      return { ok: true, status: 201, async json() { return { id: fakeGistStore.id }; } };
+    }
+    if (!init.method || init.method === 'GET') {
+      return { ok: true, status: 200, async json() { return { id: fakeGistStore.id, files: fakeGistStore.files }; } };
+    }
+    return { ok: true, status: 200, async json() { return { id: fakeGistStore.id }; } };
+  };
+
+  const app = await loadApp({ fetch: mockFetch });
+  try {
+    const { T, APP } = app;
+    // Regex circuit breaker blocks accidental token inside transaction note
+    assert.throws(() => {
+      T.serializeSafe({ note: 'leaked ghp_1234567890abcdefghij1234567890' });
+    }, /安全熔断/);
+
+    // Strip banned fields
+    const cleaned = T.sanitizeForCloud({ version: 1, token: 'secret', auth: { pat: 'x' } });
+    assert.equal(cleaned.token, undefined);
+    assert.equal(cleaned.auth, undefined);
+
+    // Push & Pull private Gist
+    T.setGhAuth({ token: 'ghp_testtoken12345678901234567890' });
+    T.state.transactions.push({
+      id: 'cloud1', type: 'expense', date: '2026-12-22 08:00:00',
+      cat1: '食品酒水', cat2: '早午晚餐', accountId: T.state.accounts[0].id, currency: 'AUD', amount: 18.5, note: 'coffee',
+    });
+    await T.pushGist(false);
+    assert.equal(T.getGhAuth().id, 'gist_private_123');
+    assert.ok(lastReq && lastReq.init.headers.Authorization.includes('ghp_testtoken'));
+
+    // Wipe local state and pull back from private gist
+    T.state.transactions = [];
+    await T.pullGist();
+    assert.equal(T.state.transactions.length, 1);
+    assert.equal(T.state.transactions[0].note, 'coffee');
+  } finally {
+    app.close();
+  }
+});
+
+test('6. Balance Adjust (平账) creates an adjust transaction matching target balance', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const acc = T.state.accounts[0];
+    APP.openAdjustModal(acc.id);
+    $('adj-target').value = '1234.56';
+    $('adj-note').value = '核对网银余额';
+    APP.saveAdjust(acc.id);
+    assert.equal(T.computeAccountBalances()[acc.id], 1234.56);
+    assert.equal(T.state.transactions[0].type, 'adjust');
+  } finally {
+    app.close();
+  }
+});

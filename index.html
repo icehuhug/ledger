@@ -1,0 +1,3230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="简账" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>简账 · 多币种个人记账</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="./ledgericon.png?v=1" />
+  <link rel="icon" type="image/png" href="./ledgericon.png?v=1" />
+  <style>
+    :root {
+      --bg: #f7f6f1;
+      --bg-sub: #f1efe7;
+      --card: #ffffff;
+      --primary: #2f6346;
+      --primary-hover: #244e37;
+      --primary-soft: #ebf4ee;
+      --primary-bd: #bdd9c8;
+      --green: #16a34a;
+      --green-bg: #ecfdf5;
+      --green-bd: #86efac;
+      --green-tx: #15803d;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --red-bd: #fecaca;
+      --red-tx: #b91c1c;
+      --blue: #2563eb;
+      --blue-bg: #eff6ff;
+      --blue-bd: #bfdbfe;
+      --blue-tx: #1d4ed8;
+      --amber: #d97706;
+      --amber-bg: #fffbeb;
+      --amber-bd: #fde68a;
+      --amber-tx: #b45309;
+      --aud-bg: #e6f4f1;
+      --aud-tx: #0f5c5c;
+      --aud-bd: #a7dbd2;
+      --cny-bg: #fef3e6;
+      --cny-tx: #9a4a0c;
+      --cny-bd: #f5cda3;
+      --text: #1f2933;
+      --muted: #616e7c;
+      --faint: #9aa5b1;
+      --border: #e6e4dc;
+      --shadow: 0 2px 10px rgba(31, 41, 51, 0.045);
+      --st: env(safe-area-inset-top, 0px);
+      --sb: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px; line-height: 1.5; overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+    input[type="date"], input[type="datetime-local"], input[type="month"] { min-width: 0; max-width: 100%; }
+
+    /* Sticky Topbar */
+    .topbar {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: calc(10px + var(--st)) 12px 10px;
+    }
+    .topbar-in {
+      max-width: 760px; margin: 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .brand {
+      display: inline-flex; align-items: center; gap: 7px;
+      border: none; background: transparent; padding: 2px 4px;
+      font-size: 16px; font-weight: 800; color: var(--primary);
+    }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 7px;
+      background: var(--primary); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 13px; font-weight: 800;
+    }
+    .top-actions { display: flex; align-items: center; gap: 6px; }
+    .cloud-dot {
+      display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+      background: var(--green); margin-right: 3px;
+    }
+
+    /* Sticky Main Tabs */
+    .navwrap {
+      position: sticky; top: calc(49px + var(--st)); z-index: 90;
+      background: var(--bg-sub); border-bottom: 1px solid var(--border);
+      padding: 8px 12px;
+    }
+    .tabs {
+      max-width: 760px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+    }
+    .tabs button {
+      border: 1px solid var(--border); background: #fff; color: var(--muted);
+      padding: 8px 4px; border-radius: 11px; font-size: 12.5px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .tabs button.active {
+      background: var(--primary); color: #fff; border-color: var(--primary);
+      box-shadow: 0 2px 6px rgba(47, 99, 70, 0.22);
+    }
+
+    /* Main Container */
+    .app {
+      max-width: 760px; margin: 0 auto;
+      padding: 12px 12px calc(36px + var(--sb));
+    }
+
+    /* Cards & Layout */
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 16px; padding: 14px; margin-bottom: 12px;
+      box-shadow: var(--shadow);
+    }
+    .card.soft { background: #fbfaf6; }
+    .card.green { background: var(--green-bg); border-color: var(--green-bd); }
+    .card.amber { background: var(--amber-bg); border-color: var(--amber-bd); }
+    .card.red { background: var(--red-bg); border-color: var(--red-bd); }
+    .card.blue { background: var(--blue-bg); border-color: var(--blue-bd); }
+    .card.hero {
+      background: linear-gradient(135deg, #28563c 0%, #34704f 100%);
+      color: #ffffff; border: none;
+      box-shadow: 0 6px 20px rgba(47, 99, 70, 0.22);
+    }
+    .hero .muted-hero { color: rgba(255, 255, 255, 0.78); font-size: 12px; }
+    .hero-big { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.2; }
+    .hero-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px; margin-top: 12px; padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .hero-stat-lbl { font-size: 11px; color: rgba(255, 255, 255, 0.76); }
+    .hero-stat-val { font-size: 15px; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .row { display: flex; align-items: center; gap: 8px; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .wrap { flex-wrap: wrap; }
+    .col { display: flex; flex-direction: column; gap: 6px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .flex1 { flex: 1; min-width: 0; }
+    .mt4 { margin-top: 4px; } .mt6 { margin-top: 6px; } .mt8 { margin-top: 8px; }
+    .mt10 { margin-top: 10px; } .mt12 { margin-top: 12px; }
+    .mb6 { margin-bottom: 6px; } .mb8 { margin-bottom: 8px; } .mb10 { margin-bottom: 10px; }
+
+    /* Typography */
+    .h2 { font-size: 15.5px; font-weight: 800; margin: 0; }
+    .h3 { font-size: 13.5px; font-weight: 800; margin: 0; }
+    .sm { font-size: 12px; color: var(--muted); }
+    .xs { font-size: 11px; color: var(--muted); }
+    .b { font-weight: 700; }
+    .mono { font-variant-numeric: tabular-nums; }
+    .tx-exp { color: var(--red-tx); }
+    .tx-inc { color: var(--green-tx); }
+    .tx-trf { color: var(--blue-tx); }
+    .tx-mut { color: var(--muted); }
+
+    /* Buttons */
+    .btn {
+      border: 1px solid var(--primary); background: var(--primary); color: #fff;
+      padding: 8px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      transition: opacity 0.12s, background 0.12s;
+    }
+    .btn:active { opacity: 0.85; }
+    .btn.soft { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-bd); }
+    .btn.ghost { background: #fff; color: var(--text); border-color: var(--border); }
+    .btn.danger { background: var(--red-bg); color: var(--red-tx); border-color: var(--red-bd); }
+    .btn.exp { background: var(--red); border-color: var(--red); color: #fff; }
+    .btn.inc { background: var(--green); border-color: var(--green); color: #fff; }
+    .btn.trf { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn.sm { padding: 6px 10px; font-size: 12.5px; border-radius: 9px; }
+    .btn.xs { padding: 4px 8px; font-size: 11.5px; border-radius: 8px; }
+    .btn.full { width: 100%; }
+    .icon-btn {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      width: 30px; height: 30px; border-radius: 9px;
+      display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+    }
+
+    /* Pills & Badges */
+    .pill {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      border: 1px solid var(--border); background: #f8f7f3; color: var(--muted);
+    }
+    .pill.aud { background: var(--aud-bg); color: var(--aud-tx); border-color: var(--aud-bd); }
+    .pill.cny { background: var(--cny-bg); color: var(--cny-tx); border-color: var(--cny-bd); }
+    .pill.exp { background: var(--red-bg); color: var(--red-tx); border-color: var(--red-bd); }
+    .pill.inc { background: var(--green-bg); color: var(--green-tx); border-color: var(--green-bd); }
+    .pill.trf { background: var(--blue-bg); color: var(--blue-tx); border-color: var(--blue-bd); }
+    .pill.hero-pill {
+      background: rgba(255, 255, 255, 0.16); color: #fff;
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+
+    /* Inputs */
+    .inp, .sel {
+      width: 100%; border: 1px solid var(--border); background: #fff;
+      border-radius: 10px; padding: 9px 11px; font-size: 14px;
+      outline: none; transition: border-color 0.15s;
+    }
+    .inp:focus, .sel:focus { border-color: var(--primary); }
+    .inp.sm, .sel.sm { padding: 6px 9px; font-size: 12.5px; border-radius: 9px; }
+    .amt-box {
+      display: flex; align-items: center; gap: 8px;
+      border: 1.5px solid var(--border); border-radius: 13px;
+      padding: 8px 12px; background: #fbfaf7;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .amt-box:focus-within { border-color: var(--primary); background: #fff; }
+    .amt-sym { font-size: 20px; font-weight: 800; }
+    .amt-inp {
+      flex: 1; min-width: 0; border: none; background: transparent; outline: none;
+      font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums;
+    }
+    .amt-eq { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+    /* Segmented Controls */
+    .seg {
+      display: grid; gap: 4px; background: var(--bg-sub);
+      padding: 4px; border-radius: 12px; border: 1px solid var(--border);
+    }
+    .seg.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .seg.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .seg button {
+      border: none; background: transparent; color: var(--muted);
+      padding: 7px 6px; border-radius: 9px; font-size: 13px; font-weight: 700;
+    }
+    .seg button.active { background: #fff; color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .seg button.active.exp { color: var(--red-tx); }
+    .seg button.active.inc { color: var(--green-tx); }
+    .seg button.active.trf { color: var(--blue-tx); }
+
+    /* Period Stepper */
+    .stepper {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(255, 255, 255, 0.16); padding: 3px 5px; border-radius: 10px;
+    }
+    .stepper.light { background: #fff; border: 1px solid var(--border); }
+    .stepper button {
+      border: none; background: transparent; color: inherit;
+      width: 26px; height: 26px; border-radius: 7px; font-weight: 800; font-size: 14px;
+      display: inline-flex; align-items: center; justify-content: center;
+    }
+    .stepper button:hover { background: rgba(0,0,0,0.08); }
+    .stepper-lbl { font-size: 13px; font-weight: 800; padding: 0 4px; min-width: 82px; text-align: center; }
+
+    /* Category Chips Grid */
+    .cat-grid {
+      display: flex; flex-wrap: wrap; gap: 6px;
+    }
+    .cat-chip {
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      padding: 6px 10px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .cat-chip.active {
+      background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 800;
+    }
+    .cat-chip.sub {
+      padding: 5px 9px; font-size: 12px; border-radius: 999px; background: #faf9f5;
+    }
+    .cat-chip.sub.active {
+      background: var(--primary); color: #fff; border-color: var(--primary);
+    }
+
+    /* Quick Memo Chips */
+    .memo-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .memo-chip {
+      border: 1px solid var(--border); background: #faf9f5; color: var(--muted);
+      padding: 2px 8px; border-radius: 999px; font-size: 11.5px;
+    }
+
+    /* Transaction List */
+    .day-hdr {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 6px 4px 4px; font-size: 12px; color: var(--muted); font-weight: 700;
+      margin-top: 6px;
+    }
+    .tx-list {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden; box-shadow: var(--shadow);
+    }
+    .tx-item {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px; border-bottom: 1px solid #f1efe9;
+      cursor: pointer; transition: background 0.1s;
+    }
+    .tx-item:last-child { border-bottom: none; }
+    .tx-item:active, .tx-item:hover { background: #faf9f5; }
+    .tx-ico {
+      width: 36px; height: 36px; border-radius: 11px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-size: 17px;
+      background: #f5f3ec;
+    }
+    .tx-mid { flex: 1; min-width: 0; }
+    .tx-title { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .tx-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .tx-right { text-align: right; flex-shrink: 0; }
+    .tx-amt { font-size: 14.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .tx-eq { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+    /* Accounts */
+    .acc-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 12px; border-bottom: 1px solid #f1efe9;
+    }
+    .acc-item:last-child { border-bottom: none; }
+    .acc-name { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+    .acc-bal { font-size: 15.5px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+
+    /* Charts */
+    .chart-wrap { width: 100%; overflow-x: auto; }
+    .chart-svg { display: block; width: 100%; height: auto; }
+    .donut-layout {
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+    }
+    @media (min-width: 560px) {
+      .donut-layout { flex-direction: row; align-items: flex-start; }
+    }
+    .cat-bar-row {
+      padding: 8px 6px; border-radius: 10px; cursor: pointer;
+      transition: background 0.12s;
+    }
+    .cat-bar-row:hover { background: #faf9f5; }
+    .cat-bar-row.selected { background: var(--primary-soft); }
+    .bar-track {
+      height: 7px; border-radius: 999px; background: #efede6; overflow: hidden; margin-top: 5px;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
+    .subcat-box {
+      margin: 4px 0 6px 14px; padding: 8px 10px;
+      background: #faf9f5; border-left: 3px solid var(--primary-bd); border-radius: 0 10px 10px 0;
+    }
+
+    /* KPI Strip */
+    .kpi-card {
+      background: #faf9f5; border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 11px;
+    }
+    .kpi-lbl { font-size: 11.5px; color: var(--muted); }
+    .kpi-val { font-size: 16px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 200;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex; align-items: flex-end; justify-content: center;
+      padding: 0;
+    }
+    @media (min-width: 600px) {
+      .modal-bg { align-items: center; padding: 16px; }
+    }
+    .modal {
+      width: 100%; max-width: 520px; max-height: 88vh;
+      background: #fff; border-radius: 20px 20px 0 0;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 -6px 30px rgba(0,0,0,0.18);
+    }
+    @media (min-width: 600px) {
+      .modal { border-radius: 18px; box-shadow: 0 14px 40px rgba(0,0,0,0.22); }
+    }
+    .modal-hdr {
+      padding: 14px 16px; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      font-size: 15.5px; font-weight: 800;
+    }
+    .modal-body {
+      padding: 14px 16px calc(18px + var(--sb));
+      overflow-y: auto; -webkit-overflow-scrolling: touch;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed; left: 50%; bottom: calc(24px + var(--sb));
+      transform: translateX(-50%) translateY(20px);
+      background: #1f2933; color: #fff; padding: 9px 16px;
+      border-radius: 999px; font-size: 13px; font-weight: 700;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+      opacity: 0; pointer-events: none; z-index: 300;
+      transition: opacity 0.2s, transform 0.2s;
+      max-width: 90vw; text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .toast.ok { background: var(--primary); }
+    .toast.err { background: var(--red-tx); }
+
+    .empty {
+      text-align: center; padding: 28px 16px; color: var(--muted);
+    }
+    .divider { height: 1px; background: var(--border); margin: 10px 0; }
+    .lbl { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; display: block; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-in">
+      <button type="button" class="brand" onclick="APP.setTab('home')">
+        <span class="brand-mark">简</span>
+        <span>简账</span>
+      </button>
+      <div class="top-actions">
+        <button type="button" id="fx-btn" class="btn xs ghost" onclick="APP.openModal('fx')">A$ AUD</button>
+        <button type="button" id="sync-btn" class="btn xs ghost" onclick="APP.openModal('sync')">☁️ 同步</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="navwrap">
+    <div id="main-tabs" class="tabs"></div>
+  </nav>
+
+  <main id="app" class="app"></main>
+  <div id="modal-root"></div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =====================================================================
+      // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
+      // =====================================================================
+      const STORAGE_KEY   = 'simple_ledger_pwa_v1';
+      const TOKEN_KEY     = 'simple_ledger_gh_token';
+      const GIST_KEY      = 'simple_ledger_gh_gist_id';
+      const LAST_SYNC_KEY = 'simple_ledger_gh_last_sync';
+      const GIST_FILENAME = 'simple_ledger_sync_data.json';
+      const AUTH_KEYS     = { token: TOKEN_KEY, id: GIST_KEY, last: LAST_SYNC_KEY };
+
+      const CURRENCIES = {
+        AUD: { code: 'AUD', symbol: 'A$', label: '澳元', flag: '🇦🇺' },
+        CNY: { code: 'CNY', symbol: '¥',  label: '人民币', flag: '🇨🇳' },
+      };
+
+      const ACCOUNT_GROUPS = [
+        { id: 'bank',    label: '银行储蓄', icon: '🏦' },
+        { id: 'wallet',  label: '电子钱包 / 现金', icon: '📱' },
+        { id: 'credit',  label: '信用账户', icon: '💳' },
+        { id: 'invest',  label: '投资理财', icon: '📈' },
+        { id: 'prepaid', label: '预付 / 礼品卡', icon: '🎁' },
+      ];
+      const GROUP_MAP = Object.fromEntries(ACCOUNT_GROUPS.map(g => [g.id, g]));
+
+      const CHART_COLORS = [
+        '#2f6346', '#e06d53', '#3b82f6', '#d97706', '#8b5cf6',
+        '#0d9488', '#db2777', '#65a30d', '#ea580c', '#6366f1',
+        '#0284c7', '#b91c1c',
+      ];
+
+      const EMOJI_CHOICES = [
+        '🍽️','🏠','🚗','🛍️','👶','🏥','🎮','🎁','📦','💼',
+        '💰','📈','☕','✈️','📚','🐾','💡','🧾','🏦','💳',
+      ];
+
+      const DEFAULT_CATEGORIES = {
+        expense: [
+          { id: 'ce_food',  name: '食品酒水', icon: '🍽️', color: '#e06d53', children: ['买菜做饭', '早午晚餐', '零食水果', '饮料酒水', '柴米油盐', '外出美食'] },
+          { id: 'ce_home',  name: '居家生活', icon: '🏠', color: '#2f6346', children: ['房租', '房贷', '物业费', '电费', '水费', '燃气费', '网费', '手机话费', '保险', '补税', '理发'] },
+          { id: 'ce_shop',  name: '购物消费', icon: '🛍️', color: '#8b5cf6', children: ['日常用品', '服装', '美妆护肤', '洗护用品', '清洁用品', '超市购物', '厨房用品', '电子数码', '运费'] },
+          { id: 'ce_trans', name: '行车交通', icon: '🚗', color: '#3b82f6', children: ['地铁', '公交', '火车', '打车', '飞机', '加油', '养车'] },
+          { id: 'ce_kid',   name: '子女费用', icon: '👶', color: '#d97706', children: ['宝宝用品', '宝宝食品', '宝宝其他', '子女学费', '医疗护理', '妈妈用品'] },
+          { id: 'ce_med',   name: '医疗费用', icon: '🏥', color: '#dc2626', children: ['治疗费', '药品费'] },
+          { id: 'ce_fun',   name: '休闲娱乐', icon: '🎮', color: '#0d9488', children: ['旅游', '运动', '聚会', 'K歌'] },
+          { id: 'ce_rel',   name: '人情费用', icon: '🎁', color: '#db2777', children: ['孝敬长辈', '礼金往来'] },
+          { id: 'ce_other', name: '其他杂项', icon: '📦', color: '#64748b', children: ['其他支出', '烂账损失'] },
+        ],
+        income: [
+          { id: 'ci_work',  name: '职业收入', icon: '💼', color: '#2f6346', children: ['工资收入', '奖金收入', '加班收入', '经营所得'] },
+          { id: 'ci_other', name: '其他收入', icon: '💰', color: '#0d9488', children: ['利息收入', '理财收入', '退款返款', '返利', '卖二手', '礼金收入', '意外来钱', '医疗报销'] },
+        ],
+      };
+
+      const DEFAULT_ACCOUNTS = [
+        { id: 'acc_aud_daily', name: '日常澳元卡', currency: 'AUD', group: 'bank', archived: false, order: 0 },
+        { id: 'acc_cny_bank',  name: '人民币储蓄卡', currency: 'CNY', group: 'bank', archived: false, order: 1 },
+        { id: 'acc_wechat',    name: '微信钱包', currency: 'CNY', group: 'wallet', archived: false, order: 2 },
+      ];
+
+      // =====================================================================
+      // 2. HELPERS & MATH
+      // =====================================================================
+      const $ = id => document.getElementById(id);
+      const esc = s => String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+      function uid(prefix) {
+        return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+      }
+
+      function round2(n) {
+        return Math.round((Number(n) || 0) * 100) / 100;
+      }
+
+      function pad2(n) { return String(n).padStart(2, '0'); }
+
+      function nowDateTimeStr() {
+        const d = new Date();
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+      }
+
+      function toDatetimeLocal(str) {
+        const s = String(str || nowDateTimeStr()).trim().replace(' ', 'T');
+        return s.length >= 16 ? s.slice(0, 16) : s;
+      }
+
+      function fromDatetimeLocal(val) {
+        const s = String(val || '').trim().replace('T', ' ');
+        if (!s) return nowDateTimeStr();
+        return s.length === 16 ? (s + ':00') : s;
+      }
+
+      function dateOnly(str) { return String(str || '').slice(0, 10); }
+      function monthOnly(str) { return String(str || '').slice(0, 7); }
+      function yearOnly(str) { return Number(String(str || '').slice(0, 4)) || new Date().getFullYear(); }
+
+      function shiftMonth(ym, delta) {
+        const [y, m] = ym.split('-').map(Number);
+        const d = new Date(y, (m - 1) + delta, 1);
+        return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+      }
+
+      function weekdayLabel(isoDate) {
+        const [y, m, d] = isoDate.split('-').map(Number);
+        if (!y || !m || !d) return '';
+        const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+        return names[new Date(y, m - 1, d).getDay()] || '';
+      }
+
+      function fmtMoney(amount, currency, opts = {}) {
+        const cur = CURRENCIES[currency] || CURRENCIES.AUD;
+        const n = Number(amount) || 0;
+        const abs = Math.abs(n);
+        const sign = n < -0.004 ? '-' : (opts.plus && n > 0.004 ? '+' : '');
+        const str = abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return `${sign}${cur.symbol}${str}`;
+      }
+
+      function fmtCompact(amount, currency) {
+        const cur = CURRENCIES[currency] || CURRENCIES.AUD;
+        const n = Number(amount) || 0;
+        const abs = Math.abs(n);
+        const sign = n < 0 ? '-' : '';
+        if (abs >= 1000000) return `${sign}${cur.symbol}${(abs / 1000000).toFixed(1)}M`;
+        if (abs >= 10000) return `${sign}${cur.symbol}${(abs / 1000).toFixed(1)}k`;
+        if (abs >= 1000) return `${sign}${cur.symbol}${(abs / 1000).toFixed(1)}k`;
+        return `${sign}${cur.symbol}${Math.round(abs)}`;
+      }
+
+      function convertAmount(amount, fromCur, toCur, audToCny) {
+        const n = Number(amount) || 0;
+        if (!fromCur || !toCur || fromCur === toCur) return n;
+        const rate = Number(audToCny) > 0 ? Number(audToCny) : 4.69;
+        if (fromCur === 'AUD' && toCur === 'CNY') return n * rate;
+        if (fromCur === 'CNY' && toCur === 'AUD') return n / rate;
+        return n;
+      }
+
+      function getAccountById(id) {
+        return state.accounts.find(a => a.id === id) || null;
+      }
+
+      function getCatMeta(type, cat1) {
+        const list = (state.categories && state.categories[type]) || [];
+        return list.find(c => c.name === cat1) || { name: cat1 || '未分类', icon: type === 'income' ? '💰' : '📦', color: '#64748b', children: [] };
+      }
+
+      function inferAccountGroup(name) {
+        const n = String(name || '');
+        if (/信用|credit/i.test(n)) return 'credit';
+        if (/理财|国债|纳指|定存|基金|股票|invest/i.test(n)) return 'invest';
+        if (/gift|card|doordash|vinnies|卡券|充值/i.test(n)) return 'prepaid';
+        if (/微信|支付宝|余额宝|现金|cash|wallet/i.test(n)) return 'wallet';
+        return 'bank';
+      }
+
+      // =====================================================================
+      // 3. STRICT TOKEN ISOLATION & CLOUD SANITIZATION (MATCHES MEALPREP)
+      // =====================================================================
+      function getGhAuth() {
+        return {
+          token: (localStorage.getItem(TOKEN_KEY) || '').trim(),
+          id:    (localStorage.getItem(GIST_KEY) || '').trim(),
+          last:  (localStorage.getItem(LAST_SYNC_KEY) || '').trim(),
+        };
+      }
+
+      function setGhAuth(patch) {
+        Object.entries(AUTH_KEYS).forEach(([field, key]) => {
+          if (field in patch) {
+            const v = (patch[field] || '').trim();
+            if (v) localStorage.setItem(key, v); else localStorage.removeItem(key);
+          }
+        });
+      }
+
+      function sanitizeForCloud(obj) {
+        if (!obj || typeof obj !== 'object') return obj;
+        if (Array.isArray(obj)) return obj.map(sanitizeForCloud);
+        const ban = { token: 1, ghToken: 1, githubToken: 1, gistToken: 1, secret: 1, auth: 1, gist: 1, sync: 1, pat: 1 };
+        const out = {};
+        for (const k of Object.keys(obj)) {
+          if (!ban[k]) out[k] = sanitizeForCloud(obj[k]);
+        }
+        return out;
+      }
+
+      function serializeSafe(dataObj) {
+        const clean = sanitizeForCloud(JSON.parse(JSON.stringify(dataObj)));
+        const str = JSON.stringify(clean);
+        if (/\b(?:gh[pous]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/.test(str)) {
+          throw new Error('安全熔断：检测到数据中疑似包含 GitHub Token，已强制中止上传/导出！');
+        }
+        return str;
+      }
+
+      // =====================================================================
+      // 4. STATE MANAGEMENT & PERSISTENCE
+      // =====================================================================
+      function buildDefaultState() {
+        return {
+          version: 1,
+          baseCurrency: 'AUD',
+          fx: {
+            audToCny: 4.69,
+            updatedAt: dateOnly(nowDateTimeStr()),
+            source: 'default',
+          },
+          accounts: JSON.parse(JSON.stringify(DEFAULT_ACCOUNTS)),
+          categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
+          transactions: [],
+        };
+      }
+
+      function normalizeState(raw) {
+        const def = buildDefaultState();
+        if (!raw || typeof raw !== 'object') return def;
+        const s = {
+          version: 1,
+          baseCurrency: (raw.baseCurrency === 'CNY') ? 'CNY' : 'AUD',
+          fx: {
+            audToCny: Number(raw.fx && raw.fx.audToCny) > 0 ? round2(raw.fx.audToCny * 100) / 100 : 4.69,
+            updatedAt: (raw.fx && raw.fx.updatedAt) || def.fx.updatedAt,
+            source: (raw.fx && raw.fx.source) || 'default',
+          },
+          accounts: Array.isArray(raw.accounts) && raw.accounts.length
+            ? raw.accounts.map((a, idx) => ({
+                id: String(a.id || uid('acc')),
+                name: String(a.name || '未命名账户').trim(),
+                currency: a.currency === 'CNY' ? 'CNY' : 'AUD',
+                group: GROUP_MAP[a.group] ? a.group : inferAccountGroup(a.name),
+                archived: !!a.archived,
+                order: typeof a.order === 'number' ? a.order : idx,
+              }))
+            : def.accounts,
+          categories: {
+            expense: Array.isArray(raw.categories && raw.categories.expense) && raw.categories.expense.length
+              ? raw.categories.expense.map((c, i) => ({
+                  id: String(c.id || uid('ce')),
+                  name: String(c.name || '未分类').trim(),
+                  icon: c.icon || '📦',
+                  color: c.color || CHART_COLORS[i % CHART_COLORS.length],
+                  children: Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [],
+                }))
+              : def.categories.expense,
+            income: Array.isArray(raw.categories && raw.categories.income) && raw.categories.income.length
+              ? raw.categories.income.map((c, i) => ({
+                  id: String(c.id || uid('ci')),
+                  name: String(c.name || '其他收入').trim(),
+                  icon: c.icon || '💰',
+                  color: c.color || CHART_COLORS[i % CHART_COLORS.length],
+                  children: Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [],
+                }))
+              : def.categories.income,
+          },
+          transactions: Array.isArray(raw.transactions)
+            ? raw.transactions.map(t => ({
+                id: String(t.id || uid('tx')),
+                type: ['expense', 'income', 'transfer', 'adjust'].includes(t.type) ? t.type : 'expense',
+                date: String(t.date || nowDateTimeStr()),
+                cat1: t.cat1 ? String(t.cat1).trim() : '',
+                cat2: t.cat2 ? String(t.cat2).trim() : '',
+                accountId: t.accountId ? String(t.accountId) : '',
+                fromAccountId: t.fromAccountId ? String(t.fromAccountId) : '',
+                toAccountId: t.toAccountId ? String(t.toAccountId) : '',
+                currency: t.currency === 'CNY' ? 'CNY' : 'AUD',
+                amount: round2(t.amount),
+                toCurrency: t.toCurrency ? (t.toCurrency === 'CNY' ? 'CNY' : 'AUD') : undefined,
+                toAmount: t.toAmount !== undefined && t.toAmount !== null ? round2(t.toAmount) : undefined,
+                fxRate: Number(t.fxRate) > 0 ? Number(t.fxRate) : undefined,
+                note: t.note ? String(t.note) : '',
+              }))
+            : [],
+        };
+        return s;
+      }
+
+      let state = buildDefaultState();
+      let syncDebounce = null;
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            state = normalizeState(JSON.parse(raw));
+            return;
+          }
+        } catch (e) {}
+        state = buildDefaultState();
+      }
+
+      function saveState(autoSync = true) {
+        try {
+          localStorage.setItem(STORAGE_KEY, serializeSafe(state));
+        } catch (e) {
+          showToast(e.message || '保存失败', 'err');
+          return;
+        }
+        if (autoSync && getGhAuth().token) {
+          clearTimeout(syncDebounce);
+          syncDebounce = setTimeout(() => pushGist(true), 2200);
+        }
+      }
+
+      // =====================================================================
+      // 5. CORE ACCOUNTING & ANALYTICS ENGINE
+      // =====================================================================
+      function computeAccountBalances(txList = state.transactions) {
+        const bal = {};
+        state.accounts.forEach(a => { bal[a.id] = 0; });
+        for (const tx of txList) {
+          const amt = Number(tx.amount) || 0;
+          if (tx.type === 'income') {
+            if (tx.accountId) bal[tx.accountId] = round2((bal[tx.accountId] || 0) + amt);
+          } else if (tx.type === 'expense') {
+            if (tx.accountId) bal[tx.accountId] = round2((bal[tx.accountId] || 0) - amt);
+          } else if (tx.type === 'adjust') {
+            if (tx.accountId) bal[tx.accountId] = round2((bal[tx.accountId] || 0) + amt);
+          } else if (tx.type === 'transfer') {
+            if (tx.fromAccountId) bal[tx.fromAccountId] = round2((bal[tx.fromAccountId] || 0) - amt);
+            const inAmt = tx.toAmount !== undefined ? Number(tx.toAmount) : amt;
+            if (tx.toAccountId) bal[tx.toAccountId] = round2((bal[tx.toAccountId] || 0) + inAmt);
+          }
+        }
+        return bal;
+      }
+
+      function computeNetWorth(baseCur = state.baseCurrency) {
+        const balances = computeAccountBalances();
+        const rate = state.fx.audToCny;
+        let totalAssets = 0, totalLiabilities = 0;
+        let audTotal = 0, cnyTotal = 0;
+        for (const acc of state.accounts) {
+          if (acc.archived) continue;
+          const b = balances[acc.id] || 0;
+          if (acc.currency === 'AUD') audTotal = round2(audTotal + b);
+          else cnyTotal = round2(cnyTotal + b);
+          const conv = convertAmount(b, acc.currency, baseCur, rate);
+          if (conv >= 0) totalAssets += conv;
+          else totalLiabilities += Math.abs(conv);
+        }
+        return {
+          balances,
+          audTotal,
+          cnyTotal,
+          totalAssets: round2(totalAssets),
+          totalLiabilities: round2(totalLiabilities),
+          netWorth: round2(totalAssets - totalLiabilities),
+        };
+      }
+
+      function getLatestDataMonth() {
+        if (!state.transactions.length) return monthOnly(nowDateTimeStr());
+        let maxM = '';
+        for (const t of state.transactions) {
+          const m = monthOnly(t.date);
+          if (m > maxM) maxM = m;
+        }
+        return maxM || monthOnly(nowDateTimeStr());
+      }
+
+      function filterTransactionsForPeriod(granularity, periodKey, currencyFilter = 'ALL') {
+        return state.transactions.filter(t => {
+          if (currencyFilter !== 'ALL' && t.currency !== currencyFilter) return false;
+          if (granularity === 'month') return monthOnly(t.date) === periodKey;
+          if (granularity === 'quarter') {
+            const [py, pq] = periodKey.split('-Q').map(Number);
+            const y = yearOnly(t.date);
+            const m = Number(String(t.date).slice(5, 7));
+            const q = Math.floor((m - 1) / 3) + 1;
+            return y === py && q === pq;
+          }
+          if (granularity === 'year') return String(yearOnly(t.date)) === String(periodKey);
+          return true;
+        });
+      }
+
+      function shiftPeriod(granularity, key, delta) {
+        if (granularity === 'month') return shiftMonth(key, delta);
+        if (granularity === 'quarter') {
+          let [y, q] = key.split('-Q').map(Number);
+          const totalQ = (y * 4 + (q - 1)) + delta;
+          const ny = Math.floor(totalQ / 4);
+          const nq = ((totalQ % 4) + 4) % 4 + 1;
+          return `${ny}-Q${nq}`;
+        }
+        return String(Number(key) + delta);
+      }
+
+      function formatPeriodLabel(granularity, key) {
+        if (granularity === 'month') {
+          const [y, m] = key.split('-');
+          return `${y}年${Number(m)}月`;
+        }
+        if (granularity === 'quarter') {
+          const [y, q] = key.split('-Q');
+          return `${y}年 Q${q}`;
+        }
+        return `${key}年`;
+      }
+
+      function summarizeTransactions(txs, targetCur, rate = state.fx.audToCny) {
+        let income = 0, expense = 0;
+        let audInc = 0, audExp = 0, cnyInc = 0, cnyExp = 0;
+        let incCount = 0, expCount = 0;
+        for (const t of txs) {
+          if (t.type !== 'income' && t.type !== 'expense') continue;
+          const amt = Number(t.amount) || 0;
+          const conv = convertAmount(amt, t.currency, targetCur, rate);
+          if (t.type === 'income') {
+            income += conv; incCount++;
+            if (t.currency === 'AUD') audInc += amt; else cnyInc += amt;
+          } else {
+            expense += conv; expCount++;
+            if (t.currency === 'AUD') audExp += amt; else cnyExp += amt;
+          }
+        }
+        return {
+          income: round2(income),
+          expense: round2(expense),
+          net: round2(income - expense),
+          savingsRate: income > 0 ? round2(((income - expense) / income) * 100) : 0,
+          audInc: round2(audInc), audExp: round2(audExp),
+          cnyInc: round2(cnyInc), cnyExp: round2(cnyExp),
+          incCount, expCount,
+        };
+      }
+
+      function buildCategoryBreakdown(txs, type, targetCur, rate = state.fx.audToCny) {
+        const map = {};
+        let total = 0;
+        for (const t of txs) {
+          if (t.type !== type) continue;
+          const conv = convertAmount(t.amount, t.currency, targetCur, rate);
+          total += conv;
+          const c1 = t.cat1 || '未分类';
+          const c2 = t.cat2 || '未细分';
+          if (!map[c1]) {
+            const meta = getCatMeta(type, c1);
+            map[c1] = { name: c1, icon: meta.icon, color: meta.color, amount: 0, count: 0, aud: 0, cny: 0, subs: {} };
+          }
+          map[c1].amount += conv;
+          map[c1].count += 1;
+          if (t.currency === 'AUD') map[c1].aud += t.amount; else map[c1].cny += t.amount;
+          if (!map[c1].subs[c2]) map[c1].subs[c2] = { name: c2, amount: 0, count: 0, aud: 0, cny: 0 };
+          map[c1].subs[c2].amount += conv;
+          map[c1].subs[c2].count += 1;
+          if (t.currency === 'AUD') map[c1].subs[c2].aud += t.amount; else map[c1].subs[c2].cny += t.amount;
+        }
+        const items = Object.values(map).map((item, idx) => ({
+          ...item,
+          amount: round2(item.amount),
+          aud: round2(item.aud),
+          cny: round2(item.cny),
+          pct: total > 0 ? round2((item.amount / total) * 100) : 0,
+          color: item.color || CHART_COLORS[idx % CHART_COLORS.length],
+          subList: Object.values(item.subs)
+            .map(s => ({
+              ...s,
+              amount: round2(s.amount),
+              aud: round2(s.aud),
+              cny: round2(s.cny),
+              pctOfParent: item.amount > 0 ? round2((s.amount / item.amount) * 100) : 0,
+              pctOfTotal: total > 0 ? round2((s.amount / total) * 100) : 0,
+            }))
+            .sort((a, b) => b.amount - a.amount),
+        })).sort((a, b) => b.amount - a.amount);
+        return { total: round2(total), items };
+      }
+
+      function buildTrendSeries(granularity, periodKey, currencyFilter, targetCur) {
+        const rate = state.fx.audToCny;
+        const series = [];
+        if (granularity === 'year') {
+          const y = Number(periodKey);
+          for (let m = 1; m <= 12; m++) {
+            const ym = `${y}-${pad2(m)}`;
+            const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
+            const sum = summarizeTransactions(txs, targetCur, rate);
+            series.push({ key: ym, label: `${m}月`, income: sum.income, expense: sum.expense, net: sum.net });
+          }
+        } else if (granularity === 'quarter') {
+          const [y, q] = periodKey.split('-Q').map(Number);
+          const startM = (q - 1) * 3 + 1;
+          for (let m = startM; m < startM + 3; m++) {
+            const ym = `${y}-${pad2(m)}`;
+            const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
+            const sum = summarizeTransactions(txs, targetCur, rate);
+            series.push({ key: ym, label: `${m}月`, income: sum.income, expense: sum.expense, net: sum.net });
+          }
+        } else {
+          // Monthly view: show 6-month window ending on selected month
+          for (let i = -5; i <= 0; i++) {
+            const ym = shiftMonth(periodKey, i);
+            const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
+            const sum = summarizeTransactions(txs, targetCur, rate);
+            series.push({ key: ym, label: `${Number(ym.slice(5))}月`, income: sum.income, expense: sum.expense, net: sum.net, isCurrent: i === 0 });
+          }
+        }
+        return series;
+      }
+
+      // =====================================================================
+      // 6. PURE-JS SUISHOUJI .XLSX IMPORTER (ZERO CDN DEPENDENCIES)
+      // =====================================================================
+      async function unzipEntries(arrayBuffer) {
+        const u8 = new Uint8Array(arrayBuffer);
+        const dv = new DataView(arrayBuffer);
+        // Find End of Central Directory (0x06054b50)
+        let eocd = -1;
+        for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65558); i--) {
+          if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+        }
+        if (eocd < 0) throw new Error('无效的 .xlsx 文件（未找到 ZIP 目录）');
+        const cdCount = dv.getUint16(eocd + 10, true);
+        let cdOff = dv.getUint32(eocd + 16, true);
+        const files = {};
+        const decoder = new TextDecoder('utf-8');
+
+        for (let i = 0; i < cdCount; i++) {
+          if (dv.getUint32(cdOff, true) !== 0x02014b50) break;
+          const method = dv.getUint16(cdOff + 10, true);
+          const compSize = dv.getUint32(cdOff + 20, true);
+          const nameLen = dv.getUint16(cdOff + 28, true);
+          const extraLen = dv.getUint16(cdOff + 30, true);
+          const commentLen = dv.getUint16(cdOff + 32, true);
+          const localOff = dv.getUint32(cdOff + 42, true);
+          const name = decoder.decode(u8.subarray(cdOff + 46, cdOff + 46 + nameLen));
+          cdOff += 46 + nameLen + extraLen + commentLen;
+
+          if (!name.endsWith('.xml') && !name.endsWith('.rels')) continue;
+          const lNameLen = dv.getUint16(localOff + 26, true);
+          const lExtraLen = dv.getUint16(localOff + 28, true);
+          const dataStart = localOff + 30 + lNameLen + lExtraLen;
+          const compressed = u8.subarray(dataStart, dataStart + compSize);
+
+          if (method === 0) {
+            files[name] = decoder.decode(compressed);
+          } else if (method === 8) {
+            if (typeof DecompressionStream === 'undefined') {
+              throw new Error('当前浏览器不支持原生解压 .xlsx，请升级浏览器或先导入 JSON 备份');
+            }
+            const ds = new DecompressionStream('deflate-raw');
+            const writer = ds.writable.getWriter();
+            writer.write(compressed);
+            writer.close();
+            const outBuf = await new Response(ds.readable).arrayBuffer();
+            files[name] = decoder.decode(outBuf);
+          }
+        }
+        return files;
+      }
+
+      function colRefToIdx(ref) {
+        const letters = String(ref || '').replace(/[0-9]/g, '');
+        let idx = 0;
+        for (let i = 0; i < letters.length; i++) {
+          idx = idx * 26 + (letters.charCodeAt(i) - 64);
+        }
+        return idx - 1;
+      }
+
+      function parseSheetXml(xmlStr, sharedStrings) {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(xmlStr, 'application/xml');
+        const rows = [];
+        const rowEls = doc.getElementsByTagName('row');
+        for (let i = 0; i < rowEls.length; i++) {
+          const cells = [];
+          const cEls = rowEls[i].getElementsByTagName('c');
+          for (let j = 0; j < cEls.length; j++) {
+            const c = cEls[j];
+            const idx = colRefToIdx(c.getAttribute('r'));
+            const t = c.getAttribute('t');
+            let val = '';
+            if (t === 's') {
+              const vEl = c.getElementsByTagName('v')[0];
+              val = vEl ? (sharedStrings[Number(vEl.textContent)] || '') : '';
+            } else if (t === 'inlineStr') {
+              const tEls = c.getElementsByTagName('t');
+              for (let k = 0; k < tEls.length; k++) val += tEls[k].textContent || '';
+            } else {
+              const vEl = c.getElementsByTagName('v')[0];
+              val = vEl ? (vEl.textContent || '') : '';
+            }
+            cells[idx] = val;
+          }
+          rows.push(cells);
+        }
+        return rows;
+      }
+
+      async function parseSuishoujiXlsx(arrayBuffer, fxRate = state.fx.audToCny) {
+        const files = await unzipEntries(arrayBuffer);
+        const parser = new DOMParser();
+
+        // Shared strings
+        const shared = [];
+        if (files['xl/sharedStrings.xml']) {
+          const ssDoc = parser.parseFromString(files['xl/sharedStrings.xml'], 'application/xml');
+          const sis = ssDoc.getElementsByTagName('si');
+          for (let i = 0; i < sis.length; i++) {
+            const ts = sis[i].getElementsByTagName('t');
+            let s = '';
+            for (let j = 0; j < ts.length; j++) s += ts[j].textContent || '';
+            shared.push(s);
+          }
+        }
+
+        // Map sheet names -> paths
+        const wbXml = files['xl/workbook.xml'];
+        const relsXml = files['xl/_rels/workbook.xml.rels'];
+        if (!wbXml || !relsXml) throw new Error('无法读取 Excel 工作表目录');
+        const wbDoc = parser.parseFromString(wbXml, 'application/xml');
+        const relsDoc = parser.parseFromString(relsXml, 'application/xml');
+        const ridToTarget = {};
+        const relEls = relsDoc.getElementsByTagName('Relationship');
+        for (let i = 0; i < relEls.length; i++) {
+          ridToTarget[relEls[i].getAttribute('Id')] = relEls[i].getAttribute('Target');
+        }
+        const sheets = {};
+        const sheetEls = wbDoc.getElementsByTagName('sheet');
+        for (let i = 0; i < sheetEls.length; i++) {
+          const name = sheetEls[i].getAttribute('name');
+          const rid = sheetEls[i].getAttribute('r:id') || sheetEls[i].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+          let target = ridToTarget[rid] || '';
+          if (target.startsWith('/')) target = target.slice(1);
+          else if (!target.startsWith('xl/')) target = 'xl/' + target;
+          if (files[target]) sheets[name] = parseSheetXml(files[target], shared);
+        }
+
+        // Collect accounts & categories
+        const accByName = {};
+        const accounts = [];
+        const ensureAcc = (name, cur) => {
+          const clean = String(name || '').trim();
+          if (!clean) return null;
+          if (!accByName[clean]) {
+            const acc = {
+              id: 'acc_' + accounts.length + '_' + Math.abs(hashStr(clean)).toString(36),
+              name: clean,
+              currency: cur === 'CNY' ? 'CNY' : 'AUD',
+              group: inferAccountGroup(clean),
+              archived: false,
+              order: accounts.length,
+            };
+            accByName[clean] = acc;
+            accounts.push(acc);
+          }
+          return accByName[clean];
+        };
+
+        const catMap = { expense: {}, income: {} };
+        const ensureCat = (type, c1, c2) => {
+          const k1 = String(c1 || '').trim() || (type === 'income' ? '其他收入' : '其他杂项');
+          const k2 = String(c2 || '').trim();
+          if (!catMap[type][k1]) catMap[type][k1] = new Set();
+          if (k2) catMap[type][k1].add(k2);
+        };
+
+        // First pass: infer authoritative account currencies from income, expense, balance sheets
+        const incRows = (sheets['收入'] || []).slice(1);
+        const expRows = (sheets['支出'] || []).slice(1);
+        const trfRows = (sheets['转账'] || []).slice(1);
+        const balRows = (sheets['余额变更'] || []).slice(1);
+
+        incRows.forEach(r => { if (r[4]) ensureAcc(r[4], (r[5] || '').trim()); });
+        expRows.forEach(r => { if (r[4]) ensureAcc(r[4], (r[5] || '').trim()); });
+        balRows.forEach(r => { if (r[4]) ensureAcc(r[4], (r[6] || '').trim()); });
+        trfRows.forEach(r => {
+          const c = (r[6] || '').trim();
+          if (r[4]) ensureAcc(r[4], c);
+          if (r[5]) ensureAcc(r[5], c);
+        });
+
+        const transactions = [];
+        const crossCurrencyNotes = [];
+
+        incRows.forEach((r, idx) => {
+          const amt = round2(r[6]);
+          if (!amt && !r[1]) return;
+          const acc = ensureAcc(r[4], (r[5] || '').trim());
+          const c1 = String(r[2] || '').trim() || '其他收入';
+          const c2 = String(r[3] || '').trim();
+          ensureCat('income', c1, c2);
+          transactions.push({
+            id: `imp_inc_${idx}`,
+            type: 'income',
+            date: String(r[1] || '').trim(),
+            cat1: c1, cat2: c2,
+            accountId: acc ? acc.id : '',
+            currency: acc ? acc.currency : ((r[5] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            amount: Math.abs(amt),
+            note: String(r[12] || '').trim(),
+          });
+        });
+
+        expRows.forEach((r, idx) => {
+          const amt = round2(r[6]);
+          if (!amt && !r[1]) return;
+          const acc = ensureAcc(r[4], (r[5] || '').trim());
+          const c1 = String(r[2] || '').trim() || '其他杂项';
+          const c2 = String(r[3] || '').trim();
+          ensureCat('expense', c1, c2);
+          transactions.push({
+            id: `imp_exp_${idx}`,
+            type: 'expense',
+            date: String(r[1] || '').trim(),
+            cat1: c1, cat2: c2,
+            accountId: acc ? acc.id : '',
+            currency: acc ? acc.currency : ((r[5] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            amount: Math.abs(amt),
+            note: String(r[12] || '').trim(),
+          });
+        });
+
+        trfRows.forEach((r, idx) => {
+          const amt = round2(r[7]);
+          if (!amt && !r[1]) return;
+          const fromAcc = ensureAcc(r[4], (r[6] || '').trim());
+          const toAcc = ensureAcc(r[5], (r[6] || '').trim());
+          const fromCur = fromAcc ? fromAcc.currency : ((r[6] || '').trim() === 'CNY' ? 'CNY' : 'AUD');
+          const toCur = toAcc ? toAcc.currency : fromCur;
+          const isCross = fromCur !== toCur;
+          const toAmt = isCross ? round2(convertAmount(Math.abs(amt), fromCur, toCur, fxRate)) : Math.abs(amt);
+          if (isCross) {
+            crossCurrencyNotes.push(`${String(r[1] || '').slice(0, 10)} ${fromAcc.name}(${fmtMoney(amt, fromCur)}) → ${toAcc.name}(按汇率折算 ${fmtMoney(toAmt, toCur)})`);
+          }
+          transactions.push({
+            id: `imp_trf_${idx}`,
+            type: 'transfer',
+            date: String(r[1] || '').trim(),
+            cat1: '', cat2: '',
+            fromAccountId: fromAcc ? fromAcc.id : '',
+            toAccountId: toAcc ? toAcc.id : '',
+            currency: fromCur,
+            amount: Math.abs(amt),
+            toCurrency: toCur,
+            toAmount: toAmt,
+            fxRate: isCross ? fxRate : undefined,
+            note: String(r[13] || '').trim(),
+          });
+        });
+
+        balRows.forEach((r, idx) => {
+          const amt = round2(r[7]);
+          if (!r[1] && !amt) return;
+          const acc = ensureAcc(r[4], (r[6] || '').trim());
+          transactions.push({
+            id: `imp_bal_${idx}`,
+            type: 'adjust',
+            date: String(r[1] || '').trim(),
+            cat1: '', cat2: '',
+            accountId: acc ? acc.id : '',
+            currency: acc ? acc.currency : ((r[6] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            amount: amt,
+            note: String(r[13] || '').trim() || '余额变更',
+          });
+        });
+
+        // Sort descending by date
+        transactions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+        // Merge with DEFAULT_CATEGORIES icons/colors
+        const buildCats = (type) => {
+          const defList = DEFAULT_CATEGORIES[type];
+          const defByName = Object.fromEntries(defList.map(c => [c.name, c]));
+          const out = [];
+          const seen = new Set();
+          defList.forEach(dc => {
+            if (catMap[type][dc.name]) {
+              const merged = Array.from(new Set([...catMap[type][dc.name], ...dc.children]));
+              out.push({ ...dc, children: merged });
+              seen.add(dc.name);
+            }
+          });
+          Object.keys(catMap[type]).forEach((k, i) => {
+            if (seen.has(k)) return;
+            const dc = defByName[k];
+            out.push({
+              id: uid(type === 'income' ? 'ci' : 'ce'),
+              name: k,
+              icon: dc ? dc.icon : (type === 'income' ? '💰' : '📦'),
+              color: dc ? dc.color : CHART_COLORS[(out.length + i) % CHART_COLORS.length],
+              children: Array.from(catMap[type][k]),
+            });
+          });
+          return out.length ? out : JSON.parse(JSON.stringify(defList));
+        };
+
+        return {
+          accounts,
+          categories: { expense: buildCats('expense'), income: buildCats('income') },
+          transactions,
+          counts: {
+            income: incRows.length,
+            expense: expRows.length,
+            transfer: trfRows.length,
+            adjust: balRows.length,
+          },
+          crossCurrencyNotes,
+        };
+      }
+
+      function hashStr(s) {
+        let h = 0;
+        for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+        return h;
+      }
+
+      // =====================================================================
+      // 7. UI STATE
+      // =====================================================================
+      const ui = {
+        tab: 'home',              // 'home' | 'accounts' | 'reports' | 'settings'
+        homeMonth: '',            // 'YYYY-MM'
+        entryOpen: true,
+        entry: {
+          type: 'expense',        // 'expense' | 'income' | 'transfer'
+          accountId: '',
+          fromAccountId: '',
+          toAccountId: '',
+          cat1: '',
+          cat2: '',
+          amount: '',
+          toAmount: '',
+          date: '',
+          note: '',
+        },
+        filter: {
+          q: '',
+          type: 'all',
+          accountId: 'all',
+          currency: 'all',
+        },
+        showAllMonthTx: false,
+        report: {
+          granularity: 'month',   // 'month' | 'quarter' | 'year'
+          mode: 'expense',        // 'expense' | 'income' | 'summary'
+          currency: 'ALL',        // 'ALL' | 'AUD' | 'CNY'
+          monthKey: '',
+          quarterKey: '',
+          yearKey: '',
+          selectedCat: null,
+        },
+        catManageType: 'expense',
+        modal: null,              // { type, data }
+        importPreview: null,
+        showArchivedAcc: false,
+      };
+
+      function syncUiDefaults() {
+        const latestM = getLatestDataMonth();
+        if (!ui.homeMonth) ui.homeMonth = latestM;
+        if (!ui.report.monthKey) ui.report.monthKey = latestM;
+        if (!ui.report.quarterKey) {
+          const y = Number(latestM.slice(0, 4));
+          const m = Number(latestM.slice(5, 7));
+          ui.report.quarterKey = `${y}-Q${Math.floor((m - 1) / 3) + 1}`;
+        }
+        if (!ui.report.yearKey) ui.report.yearKey = latestM.slice(0, 4);
+
+        const activeAccs = state.accounts.filter(a => !a.archived);
+        const firstAcc = activeAccs[0] || state.accounts[0];
+        const secondAcc = activeAccs[1] || activeAccs[0] || state.accounts[0];
+        if (!getAccountById(ui.entry.accountId) && firstAcc) ui.entry.accountId = firstAcc.id;
+        if (!getAccountById(ui.entry.fromAccountId) && firstAcc) ui.entry.fromAccountId = firstAcc.id;
+        if (!getAccountById(ui.entry.toAccountId) && secondAcc) ui.entry.toAccountId = secondAcc.id;
+        if (!ui.entry.date) ui.entry.date = toDatetimeLocal(nowDateTimeStr());
+        ensureEntryCategory();
+      }
+
+      function ensureEntryCategory() {
+        if (ui.entry.type === 'transfer') return;
+        const list = state.categories[ui.entry.type] || [];
+        if (!list.length) return;
+        let c1Obj = list.find(c => c.name === ui.entry.cat1);
+        if (!c1Obj) {
+          c1Obj = list[0];
+          ui.entry.cat1 = c1Obj.name;
+          ui.entry.cat2 = (c1Obj.children && c1Obj.children[0]) || '';
+        } else if (c1Obj.children && c1Obj.children.length && !c1Obj.children.includes(ui.entry.cat2)) {
+          ui.entry.cat2 = c1Obj.children[0];
+        }
+      }
+
+      // =====================================================================
+      // 8. SVG CHART RENDERERS (CRISP RETINA, ZERO EXTERNAL LIBRARIES)
+      // =====================================================================
+      function renderDonutSvg(items, total, targetCur, selectedCat) {
+        const size = 188, cx = 94, cy = 94, r = 68, sw = 24;
+        const circ = 2 * Math.PI * r;
+        let offset = 0;
+        const slices = items.map(it => {
+          const frac = total > 0 ? (it.amount / total) : 0;
+          const dash = Math.max(0, frac * circ);
+          const isSel = selectedCat === it.name;
+          const el = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none"
+            stroke="${esc(it.color)}" stroke-width="${isSel ? sw + 5 : sw}"
+            stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}"
+            stroke-dashoffset="${(-offset).toFixed(2)}"
+            transform="rotate(-90 ${cx} ${cy})"
+            style="cursor:pointer;transition:stroke-width 0.15s"
+            onclick="APP.selectReportCat('${esc(it.name)}')">
+            <title>${esc(it.name)}: ${esc(fmtMoney(it.amount, targetCur))} (${it.pct}%)</title>
+          </circle>`;
+          offset += dash;
+          return el;
+        }).join('');
+
+        const centerLbl = selectedCat
+          ? (items.find(x => x.name === selectedCat) || { name: '合计', amount: total })
+          : { name: '总计', amount: total };
+
+        return `
+          <svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" style="flex-shrink:0;display:block">
+            <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#efede6" stroke-width="${sw}" />
+            ${slices}
+            <text x="${cx}" y="${cy - 6}" text-anchor="middle" font-size="11.5" fill="#616e7c" font-weight="700">${esc(centerLbl.name)}</text>
+            <text x="${cx}" y="${cy + 14}" text-anchor="middle" font-size="14" fill="#1f2933" font-weight="800">${esc(fmtCompact(centerLbl.amount, targetCur))}</text>
+          </svg>
+        `;
+      }
+
+      function renderTrendBarSvg(series, mode, targetCur) {
+        const W = 640, H = 210;
+        const padL = 52, padR = 14, padT = 20, padB = 30;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+
+        const maxVal = Math.max(10, ...series.map(s => {
+          if (mode === 'expense') return s.expense;
+          if (mode === 'income') return s.income;
+          return Math.max(s.income, s.expense);
+        }));
+
+        // Gridlines (4 levels)
+        let grid = '';
+        for (let i = 0; i <= 3; i++) {
+          const v = (maxVal * i) / 3;
+          const y = padT + plotH - (plotH * i) / 3;
+          grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#eceae2" stroke-dasharray="${i === 0 ? '' : '3 3'}" />`;
+          grid += `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#9aa5b1">${esc(fmtCompact(v, targetCur))}</text>`;
+        }
+
+        const n = series.length || 1;
+        const slotW = plotW / n;
+        let bars = '';
+        const netPoints = [];
+
+        series.forEach((s, idx) => {
+          const cx = padL + idx * slotW + slotW / 2;
+          if (mode === 'summary') {
+            const bw = Math.min(18, slotW * 0.32);
+            const hInc = (s.income / maxVal) * plotH;
+            const hExp = (s.expense / maxVal) * plotH;
+            const yInc = padT + plotH - hInc;
+            const yExp = padT + plotH - hExp;
+            bars += `<rect x="${(cx - bw - 1.5).toFixed(1)}" y="${yInc.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, hInc).toFixed(1)}" rx="3" fill="#2f6346" opacity="0.9"><title>${esc(s.label)} 收入: ${esc(fmtMoney(s.income, targetCur))}</title></rect>`;
+            bars += `<rect x="${(cx + 1.5).toFixed(1)}" y="${yExp.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, hExp).toFixed(1)}" rx="3" fill="#e06d53" opacity="0.9"><title>${esc(s.label)} 支出: ${esc(fmtMoney(s.expense, targetCur))}</title></rect>`;
+            const netClamped = Math.max(0, Math.min(maxVal, s.net));
+            netPoints.push({ x: cx, y: padT + plotH - (netClamped / maxVal) * plotH, s });
+          } else {
+            const val = mode === 'income' ? s.income : s.expense;
+            const color = mode === 'income' ? '#2f6346' : '#e06d53';
+            const bw = Math.min(30, slotW * 0.56);
+            const h = (val / maxVal) * plotH;
+            const y = padT + plotH - h;
+            const opacity = s.isCurrent ? '1' : '0.78';
+            bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="4" fill="${color}" opacity="${opacity}"><title>${esc(s.label)}: ${esc(fmtMoney(val, targetCur))}</title></rect>`;
+            if (val > 0 && n <= 8) {
+              bars += `<text x="${cx.toFixed(1)}" y="${Math.max(12, y - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="#616e7c" font-weight="700">${esc(fmtCompact(val, targetCur))}</text>`;
+            }
+          }
+          bars += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="${s.isCurrent ? '#2f6346' : '#616e7c'}" font-weight="${s.isCurrent ? '800' : '600'}">${esc(s.label)}</text>`;
+        });
+
+        let lineSvg = '';
+        if (mode === 'summary' && netPoints.length > 1) {
+          const pts = netPoints.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+          lineSvg = `<polyline fill="none" stroke="#d97706" stroke-width="2.2" points="${pts}" />` +
+            netPoints.map(p => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#d97706"><title>${esc(p.s.label)} 结余: ${esc(fmtMoney(p.s.net, targetCur))}</title></circle>`).join('');
+        }
+
+        return `
+          <div class="chart-wrap">
+            <svg viewBox="0 0 ${W} ${H}" class="chart-svg">
+              ${grid}
+              ${bars}
+              ${lineSvg}
+            </svg>
+          </div>
+          ${mode === 'summary' ? `
+            <div class="row mt6" style="justify-content:center;gap:14px;font-size:11.5px;color:var(--muted)">
+              <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#2f6346;margin-right:4px"></span>收入</span>
+              <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#e06d53;margin-right:4px"></span>支出</span>
+              <span><span style="display:inline-block;width:9px;height:3px;background:#d97706;vertical-align:middle;margin-right:4px"></span>正结余趋势</span>
+            </div>` : ''}
+        `;
+      }
+
+      // =====================================================================
+      // 9. TAB VIEWS
+      // =====================================================================
+      function renderTopbarAndNav() {
+        const cur = CURRENCIES[state.baseCurrency];
+        const fxBtn = $('fx-btn');
+        if (fxBtn) fxBtn.textContent = `${cur.symbol} ${cur.code} · 1:${state.fx.audToCny}`;
+        const auth = getGhAuth();
+        const syncBtn = $('sync-btn');
+        if (syncBtn) {
+          syncBtn.innerHTML = (auth.token && auth.id)
+            ? '<span class="cloud-dot"></span>已连云'
+            : '☁️ 同步';
+        }
+
+        const tabs = [
+          { id: 'home',     label: '记账', icon: '✏️' },
+          { id: 'accounts', label: '账户', icon: '🏦' },
+          { id: 'reports',  label: '报表', icon: '📊' },
+          { id: 'settings', label: '设置', icon: '⚙️' },
+        ];
+        $('main-tabs').innerHTML = tabs.map(t => `
+          <button type="button" class="${ui.tab === t.id ? 'active' : ''}" onclick="APP.setTab('${t.id}')">
+            <span>${t.icon}</span><span>${t.label}</span>
+          </button>
+        `).join('');
+      }
+
+      function renderHome() {
+        const base = state.baseCurrency;
+        const rate = state.fx.audToCny;
+        const monthTxs = filterTransactionsForPeriod('month', ui.homeMonth, 'ALL');
+        const mSum = summarizeTransactions(monthTxs, base, rate);
+
+        // Quick entry state
+        const e = ui.entry;
+        const activeAccs = state.accounts.filter(a => !a.archived);
+        const selAcc = getAccountById(e.accountId) || activeAccs[0];
+        const fromAcc = getAccountById(e.fromAccountId) || activeAccs[0];
+        const toAcc = getAccountById(e.toAccountId) || activeAccs[1] || activeAccs[0];
+        const entryCur = e.type === 'transfer'
+          ? (fromAcc ? fromAcc.currency : 'AUD')
+          : (selAcc ? selAcc.currency : 'AUD');
+        const otherCur = entryCur === 'AUD' ? 'CNY' : 'AUD';
+        const isCrossTransfer = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
+        const amtNum = parseFloat(e.amount) || 0;
+        const eqText = amtNum > 0 ? `≈ ${fmtMoney(convertAmount(amtNum, entryCur, otherCur, rate), otherCur)}` : `1 AUD = ${rate} CNY`;
+
+        const catList = e.type === 'transfer' ? [] : (state.categories[e.type] || []);
+        const activeCat1 = catList.find(c => c.name === e.cat1) || catList[0];
+
+        // Recent memos for selected category
+        const recentMemos = [];
+        if (e.type !== 'transfer') {
+          const seenM = new Set();
+          for (const t of state.transactions) {
+            if (t.type === e.type && t.note && (!e.cat1 || t.cat1 === e.cat1)) {
+              const m = t.note.trim();
+              if (m && !seenM.has(m)) {
+                seenM.add(m);
+                recentMemos.push(m);
+                if (recentMemos.length >= 6) break;
+              }
+            }
+          }
+        }
+
+        // Filtered transactions for display
+        const f = ui.filter;
+        const q = f.q.trim().toLowerCase();
+        const baseList = q
+          ? state.transactions
+          : monthTxs;
+        const filtered = baseList.filter(t => {
+          if (f.type !== 'all' && t.type !== f.type) return false;
+          if (f.currency !== 'all' && t.currency !== f.currency) return false;
+          if (f.accountId !== 'all') {
+            if (t.type === 'transfer') {
+              if (t.fromAccountId !== f.accountId && t.toAccountId !== f.accountId) return false;
+            } else if (t.accountId !== f.accountId) return false;
+          }
+          if (q) {
+            const accName = t.type === 'transfer'
+              ? ((getAccountById(t.fromAccountId)?.name || '') + ' ' + (getAccountById(t.toAccountId)?.name || ''))
+              : (getAccountById(t.accountId)?.name || '');
+            const hay = `${t.cat1} ${t.cat2} ${t.note} ${accName} ${t.date} ${t.amount}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+        const limit = ui.showAllMonthTx ? filtered.length : 80;
+        const visibleTxs = filtered.slice(0, limit);
+
+        // Group by day
+        const byDay = {};
+        visibleTxs.forEach(t => {
+          const d = dateOnly(t.date);
+          if (!byDay[d]) byDay[d] = [];
+          byDay[d].push(t);
+        });
+        const dayKeys = Object.keys(byDay).sort((a, b) => b.localeCompare(a));
+
+        const balances = computeAccountBalances();
+
+        return `
+          <!-- Monthly Summary Hero -->
+          <div class="card hero">
+            <div class="row-between">
+              <div class="stepper">
+                <button type="button" onclick="APP.shiftHomeMonth(-1)" aria-label="上月">‹</button>
+                <span class="stepper-lbl">${esc(formatPeriodLabel('month', ui.homeMonth))}</span>
+                <button type="button" onclick="APP.shiftHomeMonth(1)" aria-label="下月">›</button>
+              </div>
+              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                主币种: ${base} ⇄
+              </button>
+            </div>
+            <div class="mt10">
+              <div class="muted-hero">本月支出 (${base} 折算)</div>
+              <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
+              ${(mSum.audExp > 0 && mSum.cnyExp > 0) ? `
+                <div class="muted-hero mt4 mono">原币明细：${esc(fmtMoney(mSum.audExp, 'AUD'))} · ${esc(fmtMoney(mSum.cnyExp, 'CNY'))}</div>
+              ` : ''}
+            </div>
+            <div class="hero-grid">
+              <div>
+                <div class="hero-stat-lbl">本月收入</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(mSum.income, base))}</div>
+              </div>
+              <div>
+                <div class="hero-stat-lbl">本月结余</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(mSum.net, base, { plus: true }))}</div>
+              </div>
+              <div>
+                <div class="hero-stat-lbl">记账笔数</div>
+                <div class="hero-stat-val mono">${mSum.expCount + mSum.incCount} 笔</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Quick Entry Card -->
+          <div class="card">
+            <div class="row-between mb8">
+              <div class="h2">✏️ 记一笔</div>
+              <button type="button" class="btn xs ghost" onclick="APP.toggleEntryPanel()">
+                ${ui.entryOpen ? '收起' : '展开记账'}
+              </button>
+            </div>
+            ${ui.entryOpen ? `
+              <div class="seg c3 mb10">
+                <button type="button" class="${e.type === 'expense' ? 'active exp' : ''}" onclick="APP.setEntryType('expense')">支出</button>
+                <button type="button" class="${e.type === 'income' ? 'active inc' : ''}" onclick="APP.setEntryType('income')">收入</button>
+                <button type="button" class="${e.type === 'transfer' ? 'active trf' : ''}" onclick="APP.setEntryType('transfer')">转账</button>
+              </div>
+
+              <!-- Account Selector (Auto-determines Currency!) -->
+              ${e.type === 'transfer' ? `
+                <div class="row mb8">
+                  <div class="flex1">
+                    <label class="lbl">转出账户</label>
+                    <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
+                      ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    </select>
+                  </div>
+                  <button type="button" class="icon-btn" style="margin-top:18px" title="互换账户" onclick="APP.swapTransferAccounts()">⇄</button>
+                  <div class="flex1">
+                    <label class="lbl">转入账户</label>
+                    <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
+                      ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+              ` : `
+                <div class="mb8">
+                  <div class="row-between mb4">
+                    <label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}（自动决定币种）</label>
+                    <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
+                  </div>
+                  <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                  </select>
+                </div>
+              `}
+
+              <!-- Amount Input -->
+              <div class="amt-box mb8">
+                <span class="amt-sym ${e.type === 'expense' ? 'tx-exp' : (e.type === 'income' ? 'tx-inc' : 'tx-trf')}">${CURRENCIES[entryCur].symbol}</span>
+                <input id="entry-amt" type="number" step="0.01" min="0" inputmode="decimal" class="amt-inp"
+                  placeholder="0.00" value="${esc(e.amount)}"
+                  oninput="APP.onEntryAmountInput(this.value)" />
+                <span id="entry-eq" class="amt-eq">${esc(eqText)}</span>
+              </div>
+
+              ${isCrossTransfer ? `
+                <div class="card blue" style="padding:10px;margin-bottom:8px">
+                  <div class="row-between mb6">
+                    <span class="b" style="font-size:12.5px;color:var(--blue-tx)">💱 跨币种转账（${fromAcc.currency} → ${toAcc.currency}）</span>
+                    <span class="xs">参考汇率 1 AUD = ${rate} CNY</span>
+                  </div>
+                  <div class="row">
+                    <span class="sm">转入实收 (${toAcc.currency}):</span>
+                    <input id="entry-to-amt" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm flex1 mono"
+                      placeholder="自动换算，可手改" value="${esc(e.toAmount)}"
+                      oninput="APP.setEntryField('toAmount', this.value, true)" />
+                  </div>
+                </div>
+              ` : ''}
+
+              <!-- Category Picker (Expense / Income) -->
+              ${e.type !== 'transfer' ? `
+                <div class="mb8">
+                  <div class="row-between mb4">
+                    <label class="lbl" style="margin:0">分类</label>
+                    <button type="button" class="btn xs ghost" onclick="APP.openCategoryManager('${e.type}')">⚙️ 编辑分类</button>
+                  </div>
+                  <div class="cat-grid">
+                    ${catList.map(c => `
+                      <button type="button" class="cat-chip ${c.name === e.cat1 ? 'active' : ''}" onclick="APP.selectEntryCat1('${esc(c.name)}')">
+                        <span>${esc(c.icon)}</span><span>${esc(c.name)}</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                  ${(activeCat1 && activeCat1.children && activeCat1.children.length) ? `
+                    <div class="cat-grid mt6">
+                      ${activeCat1.children.map(sub => `
+                        <button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')">
+                          ${esc(sub)}
+                        </button>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+
+              <!-- Date & Memo -->
+              <div class="grid2 mb8">
+                <div>
+                  <label class="lbl">时间</label>
+                  <input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}"
+                    onchange="APP.setEntryField('date', this.value, true)" />
+                </div>
+                <div>
+                  <label class="lbl">备注</label>
+                  <input id="entry-note" type="text" class="inp sm" placeholder="例如 Costco / 房租 / 午饭..."
+                    value="${esc(e.note)}" oninput="APP.setEntryField('note', this.value, true)" />
+                </div>
+              </div>
+              ${recentMemos.length ? `
+                <div class="memo-chips mb8">
+                  ${recentMemos.map(m => `<button type="button" class="memo-chip" onclick="APP.pickQuickMemo('${esc(m)}')">${esc(m)}</button>`).join('')}
+                </div>
+              ` : ''}
+
+              <button type="button" class="btn full ${e.type === 'expense' ? 'exp' : (e.type === 'income' ? 'inc' : 'trf')}" onclick="APP.submitEntry()">
+                保存这笔${e.type === 'expense' ? '支出' : (e.type === 'income' ? '收入' : '转账')}
+              </button>
+            ` : ''}
+          </div>
+
+          <!-- Search & Filter Bar -->
+          <div class="card soft" style="padding:10px 12px">
+            <div class="row mb6">
+              <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 搜索全部历史备注、分类、账户..."
+                value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
+              ${(f.q || f.type !== 'all' || f.accountId !== 'all' || f.currency !== 'all') ? `
+                <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">清空</button>
+              ` : ''}
+            </div>
+            <div class="grid3">
+              <select class="sel sm" onchange="APP.setFilter('type', this.value)">
+                <option value="all" ${f.type === 'all' ? 'selected' : ''}>全部类型</option>
+                <option value="expense" ${f.type === 'expense' ? 'selected' : ''}>仅支出</option>
+                <option value="income" ${f.type === 'income' ? 'selected' : ''}>仅收入</option>
+                <option value="transfer" ${f.type === 'transfer' ? 'selected' : ''}>仅转账</option>
+                <option value="adjust" ${f.type === 'adjust' ? 'selected' : ''}>余额变更</option>
+              </select>
+              <select class="sel sm" onchange="APP.setFilter('accountId', this.value)">
+                <option value="all" ${f.accountId === 'all' ? 'selected' : ''}>全部账户</option>
+                ${state.accounts.map(a => `<option value="${esc(a.id)}" ${f.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+              </select>
+              <select class="sel sm" onchange="APP.setFilter('currency', this.value)">
+                <option value="all" ${f.currency === 'all' ? 'selected' : ''}>全部币种</option>
+                <option value="AUD" ${f.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
+                <option value="CNY" ${f.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Ledger Stream -->
+          ${!state.transactions.length ? `
+            <div class="card empty">
+              <div style="font-size:32px;margin-bottom:6px">📒</div>
+              <div class="b">还没有记账记录</div>
+              <div class="sm mt4">可以直接在上方记一笔，或去「设置」一键导入你的随手记 Excel / 连接私有 Gist 云端账本。</div>
+              <div class="row mt12" style="justify-content:center">
+                <button type="button" class="btn soft sm" onclick="APP.setTab('settings')">📥 导入随手记账本</button>
+                <button type="button" class="btn ghost sm" onclick="APP.openModal('sync')">☁️ 拉取云端备份</button>
+              </div>
+            </div>
+          ` : !dayKeys.length ? `
+            <div class="card empty">
+              <div class="sm">${q ? '没有匹配搜索条件的记录' : '本月暂无记录，可切换月份或记一笔'}</div>
+            </div>
+          ` : `
+            <div class="row-between sm" style="padding:0 4px">
+              <span>${q ? `全局搜索匹配 ${filtered.length} 笔` : `${formatPeriodLabel('month', ui.homeMonth)} 共 ${filtered.length} 笔`}</span>
+              <span>点击任意一条可编辑或删除</span>
+            </div>
+            ${dayKeys.map(day => {
+              const list = byDay[day];
+              const dSum = summarizeTransactions(list, base, rate);
+              return `
+                <div class="day-hdr">
+                  <span>${esc(day)} ${weekdayLabel(day)}</span>
+                  <span class="mono">
+                    ${dSum.expense > 0 ? `支 ${esc(fmtMoney(dSum.expense, base))}` : ''}
+                    ${(dSum.expense > 0 && dSum.income > 0) ? ' · ' : ''}
+                    ${dSum.income > 0 ? `收 ${esc(fmtMoney(dSum.income, base))}` : ''}
+                  </span>
+                </div>
+                <div class="tx-list">
+                  ${list.map(t => renderTxRow(t, base, rate)).join('')}
+                </div>
+              `;
+            }).join('')}
+            ${filtered.length > visibleTxs.length ? `
+              <button type="button" class="btn ghost full mt10" onclick="APP.showAllTx()">显示全部 ${filtered.length} 条记录</button>
+            ` : ''}
+          `}
+        `;
+      }
+
+      function renderTxRow(t, base, rate) {
+        if (t.type === 'transfer') {
+          const fAcc = getAccountById(t.fromAccountId);
+          const tAcc = getAccountById(t.toAccountId);
+          const isCross = t.toCurrency && t.toCurrency !== t.currency;
+          return `
+            <div class="tx-item" onclick="APP.openEditTx('${esc(t.id)}')">
+              <div class="tx-ico" style="background:var(--blue-bg)">🔄</div>
+              <div class="tx-mid">
+                <div class="tx-title">
+                  <span>${esc(fAcc ? fAcc.name : '未知')} → ${esc(tAcc ? tAcc.name : '未知')}</span>
+                  <span class="pill trf">转账</span>
+                </div>
+                <div class="tx-sub">${esc(t.date.slice(11, 16))}${t.note ? ' · ' + esc(t.note) : ''}</div>
+              </div>
+              <div class="tx-right">
+                <div class="tx-amt tx-trf">${esc(fmtMoney(t.amount, t.currency))}</div>
+                ${isCross ? `<div class="tx-eq">→ ${esc(fmtMoney(t.toAmount, t.toCurrency))}</div>` : ''}
+              </div>
+            </div>
+          `;
+        }
+        if (t.type === 'adjust') {
+          const acc = getAccountById(t.accountId);
+          return `
+            <div class="tx-item" onclick="APP.openEditTx('${esc(t.id)}')">
+              <div class="tx-ico" style="background:var(--amber-bg)">⚖️</div>
+              <div class="tx-mid">
+                <div class="tx-title">
+                  <span>余额变更</span>
+                  <span class="pill ${t.currency.toLowerCase()}">${esc(acc ? acc.name : '账户')}</span>
+                </div>
+                <div class="tx-sub">${esc(t.date.slice(11, 16))}${t.note ? ' · ' + esc(t.note) : ''}</div>
+              </div>
+              <div class="tx-right">
+                <div class="tx-amt" style="color:var(--amber-tx)">${esc(fmtMoney(t.amount, t.currency, { plus: true }))}</div>
+              </div>
+            </div>
+          `;
+        }
+        const meta = getCatMeta(t.type, t.cat1);
+        const acc = getAccountById(t.accountId);
+        const showEq = t.currency !== base;
+        const eqVal = convertAmount(t.amount, t.currency, base, rate);
+        return `
+          <div class="tx-item" onclick="APP.openEditTx('${esc(t.id)}')">
+            <div class="tx-ico">${esc(meta.icon)}</div>
+            <div class="tx-mid">
+              <div class="tx-title">
+                <span>${esc(t.cat2 || t.cat1 || '未分类')}</span>
+                <span class="pill ${t.currency.toLowerCase()}">${esc(acc ? acc.name : '账户')}</span>
+              </div>
+              <div class="tx-sub">${esc(t.cat1)}${t.note ? ' · ' + esc(t.note) : ''} · ${esc(t.date.slice(11, 16))}</div>
+            </div>
+            <div class="tx-right">
+              <div class="tx-amt ${t.type === 'income' ? 'tx-inc' : 'tx-exp'}">
+                ${t.type === 'income' ? '+' : '-'}${esc(fmtMoney(t.amount, t.currency))}
+              </div>
+              ${showEq ? `<div class="tx-eq">≈ ${esc(fmtMoney(eqVal, base))}</div>` : ''}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderAccounts() {
+        const base = state.baseCurrency;
+        const rate = state.fx.audToCny;
+        const nw = computeNetWorth(base);
+        const archivedCount = state.accounts.filter(a => a.archived).length;
+
+        const grouped = ACCOUNT_GROUPS.map(g => {
+          const list = state.accounts
+            .filter(a => a.group === g.id && (ui.showArchivedAcc || !a.archived))
+            .sort((a, b) => (a.order || 0) - (b.order || 0));
+          const sumBase = list.reduce((acc, a) => acc + convertAmount(nw.balances[a.id] || 0, a.currency, base, rate), 0);
+          return { ...g, list, sumBase: round2(sumBase) };
+        }).filter(g => g.list.length > 0);
+
+        return `
+          <!-- Net Worth Hero -->
+          <div class="card hero">
+            <div class="row-between">
+              <span class="muted-hero">净资产总览 (${base} 折算)</span>
+              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                切换 ${base === 'AUD' ? 'CNY ¥' : 'AUD A$'} ⇄
+              </button>
+            </div>
+            <div class="hero-big mono mt4">${esc(fmtMoney(nw.netWorth, base))}</div>
+            <div class="hero-grid">
+              <div>
+                <div class="hero-stat-lbl">总资产</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(nw.totalAssets, base))}</div>
+              </div>
+              <div>
+                <div class="hero-stat-lbl">总负债</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(nw.totalLiabilities, base))}</div>
+              </div>
+              <div>
+                <div class="hero-stat-lbl">汇率</div>
+                <div class="hero-stat-val mono">1 : ${rate}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Currency Breakdown + Actions -->
+          <div class="grid2 mb10">
+            <div class="card" style="margin:0;padding:11px 12px">
+              <div class="row-between">
+                <span class="pill aud">🇦🇺 AUD 资产</span>
+                <span class="xs">原币汇总</span>
+              </div>
+              <div class="b mono mt6" style="font-size:17px">${esc(fmtMoney(nw.audTotal, 'AUD'))}</div>
+              <div class="xs mono mt4">≈ ${esc(fmtMoney(convertAmount(nw.audTotal, 'AUD', 'CNY', rate), 'CNY'))}</div>
+            </div>
+            <div class="card" style="margin:0;padding:11px 12px">
+              <div class="row-between">
+                <span class="pill cny">🇨🇳 CNY 资产</span>
+                <span class="xs">原币汇总</span>
+              </div>
+              <div class="b mono mt6" style="font-size:17px">${esc(fmtMoney(nw.cnyTotal, 'CNY'))}</div>
+              <div class="xs mono mt4">≈ ${esc(fmtMoney(convertAmount(nw.cnyTotal, 'CNY', 'AUD', rate), 'AUD'))}</div>
+            </div>
+          </div>
+
+          <div class="row-between mb10">
+            <div class="row">
+              <button type="button" class="btn sm" onclick="APP.openAccountModal(null)">＋ 新增账户</button>
+              <button type="button" class="btn sm soft" onclick="APP.openModal('fx')">💱 汇率换算</button>
+            </div>
+            ${archivedCount > 0 ? `
+              <button type="button" class="btn xs ghost" onclick="APP.toggleArchivedAccounts()">
+                ${ui.showArchivedAcc ? '隐藏已归档' : `已归档 (${archivedCount})`}
+              </button>
+            ` : ''}
+          </div>
+
+          <!-- Grouped Accounts -->
+          ${grouped.map(g => `
+            <div class="card" style="padding:0;overflow:hidden">
+              <div class="row-between" style="padding:10px 12px;background:#faf9f5;border-bottom:1px solid var(--border)">
+                <span class="h3">${g.icon} ${esc(g.label)} (${g.list.length})</span>
+                <span class="sm b mono">${esc(fmtMoney(g.sumBase, base))}</span>
+              </div>
+              ${g.list.map(acc => {
+                const b = nw.balances[acc.id] || 0;
+                const conv = convertAmount(b, acc.currency, base, rate);
+                return `
+                  <div class="acc-item">
+                    <div class="flex1">
+                      <div class="acc-name">
+                        <span>${esc(acc.name)}</span>
+                        <span class="pill ${acc.currency.toLowerCase()}">${acc.currency}</span>
+                        ${acc.archived ? '<span class="pill">已归档</span>' : ''}
+                      </div>
+                      <div class="row mt6" style="gap:5px">
+                        <button type="button" class="btn xs ghost" onclick="APP.openAdjustModal('${esc(acc.id)}')">⚖️ 平账</button>
+                        <button type="button" class="btn xs ghost" onclick="APP.openAccountModal('${esc(acc.id)}')">✏️ 编辑</button>
+                        <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 明细</button>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="acc-bal ${b < -0.004 ? 'tx-exp' : ''}">${esc(fmtMoney(b, acc.currency))}</div>
+                      ${acc.currency !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(conv, base))}</div>` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `).join('')}
+        `;
+      }
+
+      function renderReports() {
+        const r = ui.report;
+        const rate = state.fx.audToCny;
+        const targetCur = r.currency === 'ALL' ? state.baseCurrency : r.currency;
+        const pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
+        const prevKey = shiftPeriod(r.granularity, pKey, -1);
+
+        const curTxs = filterTransactionsForPeriod(r.granularity, pKey, r.currency);
+        const prevTxs = filterTransactionsForPeriod(r.granularity, prevKey, r.currency);
+        const curSum = summarizeTransactions(curTxs, targetCur, rate);
+        const prevSum = summarizeTransactions(prevTxs, targetCur, rate);
+
+        const pctDiff = (cur, prev) => {
+          if (!prev) return null;
+          return round2(((cur - prev) / prev) * 100);
+        };
+        const expDelta = pctDiff(curSum.expense, prevSum.expense);
+        const incDelta = pctDiff(curSum.income, prevSum.income);
+
+        const series = buildTrendSeries(r.granularity, pKey, r.currency, targetCur);
+        const activeBreakdownType = r.mode === 'income' ? 'income' : 'expense';
+        const breakdown = buildCategoryBreakdown(curTxs, activeBreakdownType, targetCur, rate);
+
+        // Top 5 biggest transactions
+        const topTx = curTxs
+          .filter(t => t.type === activeBreakdownType)
+          .map(t => ({ ...t, convAmt: convertAmount(t.amount, t.currency, targetCur, rate) }))
+          .sort((a, b) => b.convAmt - a.convAmt)
+          .slice(0, 5);
+
+        return `
+          <!-- Controls Card -->
+          <div class="card">
+            <div class="seg c3 mb8">
+              <button type="button" class="${r.granularity === 'month' ? 'active' : ''}" onclick="APP.setReportGran('month')">月度</button>
+              <button type="button" class="${r.granularity === 'quarter' ? 'active' : ''}" onclick="APP.setReportGran('quarter')">季度</button>
+              <button type="button" class="${r.granularity === 'year' ? 'active' : ''}" onclick="APP.setReportGran('year')">年度</button>
+            </div>
+            <div class="row-between mb8">
+              <div class="stepper light">
+                <button type="button" onclick="APP.shiftReportPeriod(-1)">‹</button>
+                <span class="stepper-lbl">${esc(formatPeriodLabel(r.granularity, pKey))}</span>
+                <button type="button" onclick="APP.shiftReportPeriod(1)">›</button>
+              </div>
+              <select class="sel sm" style="width:auto" onchange="APP.setReportCurrency(this.value)">
+                <option value="ALL" ${r.currency === 'ALL' ? 'selected' : ''}>折算汇总 (${state.baseCurrency})</option>
+                <option value="AUD" ${r.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
+                <option value="CNY" ${r.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
+              </select>
+            </div>
+            <div class="seg c3">
+              <button type="button" class="${r.mode === 'expense' ? 'active exp' : ''}" onclick="APP.setReportMode('expense')">支出报表</button>
+              <button type="button" class="${r.mode === 'income' ? 'active inc' : ''}" onclick="APP.setReportMode('income')">收入报表</button>
+              <button type="button" class="${r.mode === 'summary' ? 'active' : ''}" onclick="APP.setReportMode('summary')">收支报表</button>
+            </div>
+          </div>
+
+          <!-- KPI Strip -->
+          <div class="card">
+            ${r.mode === 'summary' ? `
+              <div class="grid2">
+                <div class="kpi-card">
+                  <div class="kpi-lbl">总收入 (${curSum.incCount} 笔)</div>
+                  <div class="kpi-val tx-inc">${esc(fmtMoney(curSum.income, targetCur))}</div>
+                  ${incDelta !== null ? `<div class="xs mt4">环比 ${incDelta >= 0 ? '+' : ''}${incDelta}%</div>` : ''}
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-lbl">总支出 (${curSum.expCount} 笔)</div>
+                  <div class="kpi-val tx-exp">${esc(fmtMoney(curSum.expense, targetCur))}</div>
+                  ${expDelta !== null ? `<div class="xs mt4">环比 ${expDelta >= 0 ? '+' : ''}${expDelta}%</div>` : ''}
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-lbl">净结余</div>
+                  <div class="kpi-val ${curSum.net >= 0 ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(curSum.net, targetCur, { plus: true }))}</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-lbl">储蓄率</div>
+                  <div class="kpi-val">${curSum.savingsRate}%</div>
+                </div>
+              </div>
+            ` : `
+              <div class="grid3">
+                <div class="kpi-card">
+                  <div class="kpi-lbl">${r.mode === 'income' ? '总收入' : '总支出'}</div>
+                  <div class="kpi-val ${r.mode === 'income' ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(r.mode === 'income' ? curSum.income : curSum.expense, targetCur))}</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-lbl">笔数</div>
+                  <div class="kpi-val">${r.mode === 'income' ? curSum.incCount : curSum.expCount} 笔</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-lbl">环比上期</div>
+                  <div class="kpi-val">${(() => {
+                    const d = r.mode === 'income' ? incDelta : expDelta;
+                    return d === null ? '—' : `${d >= 0 ? '+' : ''}${d}%`;
+                  })()}</div>
+                </div>
+              </div>
+              ${r.currency === 'ALL' ? `
+                <div class="sm mt8 mono">
+                  原币拆解：AUD ${esc(fmtMoney(r.mode === 'income' ? curSum.audInc : curSum.audExp, 'AUD'))} ·
+                  CNY ${esc(fmtMoney(r.mode === 'income' ? curSum.cnyInc : curSum.cnyExp, 'CNY'))}
+                </div>
+              ` : ''}
+            `}
+          </div>
+
+          <!-- Trend Chart -->
+          <div class="card">
+            <div class="row-between mb8">
+              <div class="h3">📈 ${r.granularity === 'month' ? '近 6 个月趋势' : (r.granularity === 'quarter' ? '本季各月对比' : '全年 12 个月趋势')}</div>
+              <span class="xs">单位: ${targetCur}</span>
+            </div>
+            ${renderTrendBarSvg(series, r.mode, targetCur)}
+          </div>
+
+          <!-- Category Donut + Drilldown -->
+          <div class="card">
+            <div class="row-between mb10">
+              <div class="h3">🍩 ${activeBreakdownType === 'income' ? '收入分类占比' : '支出分类占比'}</div>
+              <span class="xs">点击分类展开二级明细</span>
+            </div>
+            ${!breakdown.items.length ? `
+              <div class="empty sm">该时段暂无${activeBreakdownType === 'income' ? '收入' : '支出'}数据</div>
+            ` : `
+              <div class="donut-layout">
+                ${renderDonutSvg(breakdown.items, breakdown.total, targetCur, r.selectedCat)}
+                <div class="flex1" style="width:100%">
+                  ${breakdown.items.map(it => {
+                    const isSel = r.selectedCat === it.name;
+                    return `
+                      <div class="cat-bar-row ${isSel ? 'selected' : ''}" onclick="APP.selectReportCat('${esc(it.name)}')">
+                        <div class="row-between">
+                          <span class="b" style="font-size:13px">${esc(it.icon)} ${esc(it.name)} <span class="xs">(${it.count}笔)</span></span>
+                          <span class="b mono" style="font-size:13px">${esc(fmtMoney(it.amount, targetCur))} <span class="xs">${it.pct}%</span></span>
+                        </div>
+                        <div class="bar-track">
+                          <div class="bar-fill" style="width:${Math.max(2, it.pct)}%;background:${esc(it.color)}"></div>
+                        </div>
+                      </div>
+                      ${isSel ? `
+                        <div class="subcat-box">
+                          ${it.subList.map(sub => `
+                            <div class="row-between" style="padding:3px 0;font-size:12px">
+                              <span>${esc(sub.name)} <span class="xs">(${sub.count}笔)</span></span>
+                              <span class="mono b">${esc(fmtMoney(sub.amount, targetCur))} <span class="xs">${sub.pctOfParent}%</span></span>
+                            </div>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            `}
+          </div>
+
+          <!-- Top 5 Transactions -->
+          ${topTx.length ? `
+            <div class="card" style="padding:0;overflow:hidden">
+              <div class="row-between" style="padding:11px 14px;background:#faf9f5;border-bottom:1px solid var(--border)">
+                <span class="h3">🏆 本期大额${activeBreakdownType === 'income' ? '收入' : '支出'} Top ${topTx.length}</span>
+                <span class="xs">按 ${targetCur} 排序</span>
+              </div>
+              ${topTx.map(t => renderTxRow(t, targetCur, rate)).join('')}
+            </div>
+          ` : ''}
+        `;
+      }
+
+      function renderSettings() {
+        const auth = getGhAuth();
+        const catType = ui.catManageType;
+        const cats = state.categories[catType] || [];
+
+        return `
+          <!-- Cloud Private DB -->
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <div class="h2">☁️ 私人云端数据库（GitHub 私有 Gist）</div>
+                <div class="sm mt4">与备菜助手同款安全架构：你的账本数据仅存在你私人的 Secret Gist 与本机浏览器中，公开仓库不含任何个人财务数据。</div>
+              </div>
+            </div>
+            <div class="row mt10 wrap">
+              <span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>
+              ${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}
+            </div>
+            <div class="row mt10">
+              <button type="button" class="btn sm" onclick="APP.openModal('sync')">配置 / 同步私有云</button>
+            </div>
+          </div>
+
+          <!-- Import / Export -->
+          <div class="card">
+            <div class="h2 mb6">📥 随手记账本导入 & 数据备份</div>
+            <div class="sm mb10">支持直接选择随手记导出的 <b>.xlsx</b> 文件（自动解析收入、支出、转账、余额变更 4 个工作表），或导入/导出 JSON 与 CSV。</div>
+            <input id="xlsx-file" type="file" accept=".xlsx" style="display:none" onchange="APP.onXlsxSelected(this)" />
+            <input id="json-file" type="file" accept=".json" style="display:none" onchange="APP.onJsonSelected(this)" />
+            <div class="grid2">
+              <button type="button" class="btn soft sm" onclick="document.getElementById('xlsx-file').click()">📊 导入随手记 Excel (.xlsx)</button>
+              <button type="button" class="btn ghost sm" onclick="document.getElementById('json-file').click()">📂 导入 JSON 备份</button>
+              <button type="button" class="btn ghost sm" onclick="APP.exportJson()">💾 导出 JSON 备份</button>
+              <button type="button" class="btn ghost sm" onclick="APP.exportCsv()">📄 导出 CSV 表格</button>
+            </div>
+            <div class="xs mt8">当前已存储：${state.accounts.length} 个账户 · ${state.transactions.length} 条流水记录</div>
+          </div>
+
+          <!-- FX Settings -->
+          <div class="card">
+            <div class="row-between">
+              <div>
+                <div class="h2">💱 汇率与默认币种</div>
+                <div class="sm mt4">主显示币种：<b>${state.baseCurrency}</b> · 当前汇率：<b>1 AUD = ${state.fx.audToCny} CNY</b>（更新于 ${esc(state.fx.updatedAt)}）</div>
+              </div>
+              <button type="button" class="btn sm soft" onclick="APP.openModal('fx')">修改</button>
+            </div>
+          </div>
+
+          <!-- Category Management -->
+          <div class="card">
+            <div class="row-between mb8">
+              <div class="h2">🏷️ 收入 / 支出分类管理</div>
+              <button type="button" class="btn xs" onclick="APP.openCatEditModal('${catType}', null)">＋ 新增一级分类</button>
+            </div>
+            <div class="seg c2 mb10">
+              <button type="button" class="${catType === 'expense' ? 'active exp' : ''}" onclick="APP.setCatManageType('expense')">支出分类 (${state.categories.expense.length})</button>
+              <button type="button" class="${catType === 'income' ? 'active inc' : ''}" onclick="APP.setCatManageType('income')">收入分类 (${state.categories.income.length})</button>
+            </div>
+            ${cats.map((c, idx) => `
+              <div class="card soft" style="padding:10px 12px;margin-bottom:8px">
+                <div class="row-between">
+                  <div class="b" style="font-size:14px">${esc(c.icon)} ${esc(c.name)}</div>
+                  <div class="row" style="gap:4px">
+                    ${idx > 0 ? `<button type="button" class="btn xs ghost" onclick="APP.moveCat('${catType}', ${idx}, -1)">↑</button>` : ''}
+                    ${idx < cats.length - 1 ? `<button type="button" class="btn xs ghost" onclick="APP.moveCat('${catType}', ${idx}, 1)">↓</button>` : ''}
+                    <button type="button" class="btn xs ghost" onclick="APP.openCatEditModal('${catType}', '${esc(c.id)}')">编辑</button>
+                  </div>
+                </div>
+                <div class="cat-grid mt8">
+                  ${(c.children || []).map(sub => `
+                    <span class="pill" style="background:#fff;padding:3px 8px">
+                      ${esc(sub)}
+                      <button type="button" style="border:none;background:none;color:var(--faint);padding:0 0 0 4px;font-size:12px" title="删除二级分类"
+                        onclick="APP.deleteSubCat('${catType}', '${esc(c.id)}', '${esc(sub)}')">×</button>
+                    </span>
+                  `).join('')}
+                  <button type="button" class="pill" style="background:var(--primary-soft);color:var(--primary);border-color:var(--primary-bd);cursor:pointer"
+                    onclick="APP.promptAddSubCat('${catType}', '${esc(c.id)}')">＋ 二级分类</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <!-- Danger Zone -->
+          <div class="card red">
+            <div class="row-between">
+              <div>
+                <div class="h3 tx-exp">重置本地数据</div>
+                <div class="xs">仅清空当前浏览器中的账本，不影响已上传到 GitHub 私有 Gist 的云端数据。</div>
+              </div>
+              <button type="button" class="btn xs danger" onclick="APP.confirmResetLocal()">清空本地</button>
+            </div>
+          </div>
+        `;
+      }
+
+      // =====================================================================
+      // 10. MODALS
+      // =====================================================================
+      function renderModal() {
+        const root = $('modal-root');
+        if (!ui.modal) { root.innerHTML = ''; return; }
+        const { type, data } = ui.modal;
+        let title = '', body = '';
+
+        if (type === 'sync') {
+          const auth = getGhAuth();
+          title = '☁️ GitHub 私有 Gist 云同步';
+          body = `
+            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">
+              🔒 <b>私人数据隔离</b>：Token 仅存在你本机独立存储键中；账本保存在你自己的 <b>Secret Gist (public: false)</b>，上传和导出均自动脱敏并触发正则安全熔断，别人完全看不到你的账本。
+            </div>
+            <label class="lbl">GitHub Token（仅需勾选 gist 权限）</label>
+            <input id="g-tk" type="password" class="inp" placeholder="粘贴 ghp_... 或 github_pat_..." value="${esc(auth.token)}" />
+            <div class="row-between mt8">
+              <div class="xs" style="word-break:break-all">
+                Gist ID：${esc(auth.id || '首次上传自动创建')}<br/>
+                上次同步：${esc(auth.last || '尚未同步')}
+              </div>
+              ${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}
+            </div>
+            <div class="grid2 mt12">
+              <button type="button" class="btn" onclick="APP.gistPush()">⬆️ 保存并上传云端</button>
+              <button type="button" class="btn soft" onclick="APP.gistPull()">⬇️ 从云端拉取</button>
+            </div>
+            <div class="xs mt10">
+              💡 <b>小技巧</b>：如果你在「备菜助手」里已经生成过带 <code>gist</code> 权限的 GitHub Token，这里可以直接复用同一个 Token！本应用会使用独立文件名 <code>${GIST_FILENAME}</code>，与备菜助手互不干扰。
+            </div>
+          `;
+        } else if (type === 'fx') {
+          title = '💱 汇率设置与快速换算';
+          body = `
+            <div class="mb10">
+              <label class="lbl">默认总览与报表主币种</label>
+              <div class="seg c2">
+                <button type="button" class="${state.baseCurrency === 'AUD' ? 'active' : ''}" onclick="APP.setBaseCurrency('AUD')">🇦🇺 澳元 (AUD)</button>
+                <button type="button" class="${state.baseCurrency === 'CNY' ? 'active' : ''}" onclick="APP.setBaseCurrency('CNY')">🇨🇳 人民币 (CNY)</button>
+              </div>
+            </div>
+            <div class="card soft">
+              <div class="row-between mb6">
+                <span class="b">当前汇率：1 AUD = ? CNY</span>
+                <button type="button" class="btn xs soft" onclick="APP.fetchLiveFx()">🔄 获取实时汇率</button>
+              </div>
+              <div class="row">
+                <input id="fx-rate-inp" type="number" step="0.0001" min="0.1" class="inp flex1 mono" value="${state.fx.audToCny}" />
+                <button type="button" class="btn sm" onclick="APP.saveManualFx()">保存汇率</button>
+              </div>
+              <div class="xs mt6">上次更新：${esc(state.fx.updatedAt)} · 来源：${esc(state.fx.source)}（1 CNY ≈ ${round2(1 / state.fx.audToCny * 100) / 100} AUD）</div>
+            </div>
+            <div class="card" style="margin-bottom:0">
+              <div class="b mb8">🧮 实时换算器</div>
+              <div class="grid2">
+                <div>
+                  <label class="lbl">澳元 (AUD)</label>
+                  <input id="calc-aud" type="number" step="0.01" class="inp mono" value="100" oninput="APP.calcFx('AUD', this.value)" />
+                </div>
+                <div>
+                  <label class="lbl">人民币 (CNY)</label>
+                  <input id="calc-cny" type="number" step="0.01" class="inp mono" value="${round2(100 * state.fx.audToCny)}" oninput="APP.calcFx('CNY', this.value)" />
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (type === 'editTx') {
+          const tx = state.transactions.find(x => x.id === data.id);
+          if (!tx) { ui.modal = null; root.innerHTML = ''; return; }
+          const cats = tx.type === 'income' ? state.categories.income : state.categories.expense;
+          const activeC1 = cats.find(c => c.name === (data.cat1 || tx.cat1)) || cats[0];
+          title = tx.type === 'transfer' ? '✏️ 编辑转账' : (tx.type === 'adjust' ? '⚖️ 编辑余额变更' : '✏️ 编辑流水');
+          body = `
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">时间</label>
+                <input id="etx-date" type="datetime-local" class="inp" value="${esc(toDatetimeLocal(tx.date))}" />
+              </div>
+              ${tx.type === 'transfer' ? `
+                <div class="grid2">
+                  <div>
+                    <label class="lbl">转出账户</label>
+                    <select id="etx-from" class="sel">
+                      ${state.accounts.map(a => `<option value="${esc(a.id)}" ${a.id === tx.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}]</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="lbl">转入账户</label>
+                    <select id="etx-to" class="sel">
+                      ${state.accounts.map(a => `<option value="${esc(a.id)}" ${a.id === tx.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}]</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+                <div class="grid2">
+                  <div>
+                    <label class="lbl">转出金额 (${tx.currency})</label>
+                    <input id="etx-amt" type="number" step="0.01" class="inp mono" value="${tx.amount}" />
+                  </div>
+                  <div>
+                    <label class="lbl">转入实收 (${tx.toCurrency || tx.currency})</label>
+                    <input id="etx-to-amt" type="number" step="0.01" class="inp mono" value="${tx.toAmount !== undefined ? tx.toAmount : tx.amount}" />
+                  </div>
+                </div>
+              ` : `
+                <div>
+                  <label class="lbl">账户</label>
+                  <select id="etx-acc" class="sel">
+                    ${state.accounts.map(a => `<option value="${esc(a.id)}" ${a.id === tx.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}]</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">金额 (${tx.currency})${tx.type === 'adjust' ? '（正数增加，负数减少）' : ''}</label>
+                  <input id="etx-amt" type="number" step="0.01" class="inp mono" value="${tx.amount}" />
+                </div>
+                ${tx.type !== 'adjust' ? `
+                  <div class="grid2">
+                    <div>
+                      <label class="lbl">一级分类</label>
+                      <select id="etx-cat1" class="sel" onchange="APP.onEditTxCat1Change(this.value)">
+                        ${cats.map(c => `<option value="${esc(c.name)}" ${c.name === (data.cat1 || tx.cat1) ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="lbl">二级分类</label>
+                      <select id="etx-cat2" class="sel">
+                        ${(activeC1 && activeC1.children ? activeC1.children : []).map(sub => `<option value="${esc(sub)}" ${sub === (data.cat2 !== undefined ? data.cat2 : tx.cat2) ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                ` : ''}
+              `}
+              <div>
+                <label class="lbl">备注</label>
+                <input id="etx-note" type="text" class="inp" value="${esc(tx.note || '')}" />
+              </div>
+              <div class="grid2 mt6">
+                <button type="button" class="btn danger" onclick="APP.deleteTx('${esc(tx.id)}')">🗑️ 删除</button>
+                <button type="button" class="btn" onclick="APP.saveEditTx('${esc(tx.id)}')">保存修改</button>
+              </div>
+            </div>
+          `;
+        } else if (type === 'account') {
+          const acc = data && data.id ? getAccountById(data.id) : null;
+          title = acc ? '✏️ 编辑账户' : '➕ 新增账户';
+          body = `
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">账户名称</label>
+                <input id="acc-name" type="text" class="inp" placeholder="例如 CommBank / 招行卡 / 支付宝" value="${esc(acc ? acc.name : '')}" />
+              </div>
+              <div class="grid2">
+                <div>
+                  <label class="lbl">币种</label>
+                  <select id="acc-cur" class="sel">
+                    <option value="AUD" ${(!acc || acc.currency === 'AUD') ? 'selected' : ''}>🇦🇺 AUD 澳元</option>
+                    <option value="CNY" ${(acc && acc.currency === 'CNY') ? 'selected' : ''}>🇨🇳 CNY 人民币</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">账户分组</label>
+                  <select id="acc-grp" class="sel">
+                    ${ACCOUNT_GROUPS.map(g => `<option value="${g.id}" ${(acc ? acc.group : 'bank') === g.id ? 'selected' : ''}>${g.icon} ${esc(g.label)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              ${!acc ? `
+                <div>
+                  <label class="lbl">初始余额（可选，欠款可填负数）</label>
+                  <input id="acc-init" type="number" step="0.01" class="inp mono" placeholder="0.00" value="0" />
+                </div>
+              ` : `
+                <label class="row" style="font-size:13px">
+                  <input id="acc-arch" type="checkbox" ${acc.archived ? 'checked' : ''} />
+                  <span>归档此账户（隐藏且不计入总资产）</span>
+                </label>
+              `}
+              <div class="row mt6">
+                ${acc ? `<button type="button" class="btn danger flex1" onclick="APP.deleteAccount('${esc(acc.id)}')">删除账户</button>` : ''}
+                <button type="button" class="btn flex1" onclick="APP.saveAccount('${esc(acc ? acc.id : '')}')">保存</button>
+              </div>
+            </div>
+          `;
+        } else if (type === 'adjust') {
+          const acc = getAccountById(data.id);
+          if (!acc) return;
+          const curBal = computeAccountBalances()[acc.id] || 0;
+          title = `⚖️ 余额调整 · ${acc.name}`;
+          body = `
+            <div class="card soft">
+              <div class="sm">当前账面余额 (${acc.currency})</div>
+              <div class="h2 mono mt4">${esc(fmtMoney(curBal, acc.currency))}</div>
+            </div>
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">输入当前实际余额 (${acc.currency})</label>
+                <input id="adj-target" type="number" step="0.01" class="inp mono" value="${curBal}" />
+              </div>
+              <div>
+                <label class="lbl">备注</label>
+                <input id="adj-note" type="text" class="inp" value="手动平账" />
+              </div>
+              <button type="button" class="btn full" onclick="APP.saveAdjust('${esc(acc.id)}')">确认生成余额变更</button>
+            </div>
+          `;
+        } else if (type === 'catEdit') {
+          const cType = data.catType;
+          const cat = data.id ? (state.categories[cType] || []).find(x => x.id === data.id) : null;
+          title = cat ? `✏️ 编辑${cType === 'income' ? '收入' : '支出'}分类` : `➕ 新增${cType === 'income' ? '收入' : '支出'}一级分类`;
+          const curIcon = data.icon || (cat ? cat.icon : (cType === 'income' ? '💰' : '📦'));
+          body = `
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">分类名称</label>
+                <input id="cat-name" type="text" class="inp" placeholder="例如 宠物支出 / 副业收入" value="${esc(cat ? cat.name : '')}" />
+              </div>
+              <div>
+                <label class="lbl">图标</label>
+                <div class="cat-grid">
+                  ${EMOJI_CHOICES.map(em => `
+                    <button type="button" class="cat-chip ${em === curIcon ? 'active' : ''}" onclick="APP.pickCatIcon('${em}')">${em}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div>
+                <label class="lbl">二级分类（用中文或英文逗号分隔）</label>
+                <input id="cat-subs" type="text" class="inp" placeholder="例如 买菜, 外卖, 水果" value="${esc(cat ? (cat.children || []).join('，') : '')}" />
+              </div>
+              <div class="row mt6">
+                ${cat ? `<button type="button" class="btn danger flex1" onclick="APP.deleteCat('${cType}', '${esc(cat.id)}')">删除分类</button>` : ''}
+                <button type="button" class="btn flex1" onclick="APP.saveCat('${cType}', '${esc(cat ? cat.id : '')}')">保存</button>
+              </div>
+            </div>
+          `;
+        } else if (type === 'importPreview') {
+          const p = ui.importPreview;
+          if (!p) return;
+          title = '📊 随手记账本导入预览';
+          body = `
+            <div class="card green" style="padding:10px 12px;font-size:12.5px">
+              解析成功！共识别 <b>${p.transactions.length}</b> 条流水、<b>${p.accounts.length}</b> 个账户（AUD + CNY）：<br/>
+              收入 ${p.counts.income} 笔 · 支出 ${p.counts.expense} 笔 · 转账 ${p.counts.transfer} 笔 · 余额变更 ${p.counts.adjust} 笔
+            </div>
+            ${p.crossCurrencyNotes.length ? `
+              <div class="card amber" style="padding:10px 12px;font-size:12px">
+                <b>💱 检测到 ${p.crossCurrencyNotes.length} 笔跨币种转账</b>（已按当前汇率 1 AUD = ${state.fx.audToCny} CNY 自动折算转入金额，导入后可随时点开微调精确到账额）：
+                <ul style="margin:6px 0 0 16px;padding:0">
+                  ${p.crossCurrencyNotes.slice(0, 5).map(n => `<li>${esc(n)}</li>`).join('')}
+                </ul>
+              </div>
+            ` : ''}
+            <div class="grid2 mt10">
+              <button type="button" class="btn" onclick="APP.applyXlsxImport('replace')">覆盖导入（推荐）</button>
+              <button type="button" class="btn soft" onclick="APP.applyXlsxImport('merge')">增量合并</button>
+            </div>
+          `;
+        }
+
+        root.innerHTML = `
+          <div class="modal-bg" onclick="if(event.target===this)APP.closeModal()">
+            <div class="modal">
+              <div class="modal-hdr">
+                <span>${title}</span>
+                <button type="button" class="icon-btn" onclick="APP.closeModal()">✕</button>
+              </div>
+              <div class="modal-body">${body}</div>
+            </div>
+          </div>
+        `;
+      }
+
+      // =====================================================================
+      // 11. RENDER & TOAST
+      // =====================================================================
+      let toastTimer = null;
+      function showToast(msg, kind = '') {
+        const el = $('toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.className = 'toast show' + (kind ? ' ' + kind : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { el.className = 'toast'; }, 2600);
+      }
+
+      function render() {
+        syncUiDefaults();
+        renderTopbarAndNav();
+        const app = $('app');
+        if (ui.tab === 'home') app.innerHTML = renderHome();
+        else if (ui.tab === 'accounts') app.innerHTML = renderAccounts();
+        else if (ui.tab === 'reports') app.innerHTML = renderReports();
+        else app.innerHTML = renderSettings();
+        renderModal();
+      }
+
+      // =====================================================================
+      // 12. GITHUB PRIVATE GIST CLOUD SYNC (MATCHES MEALPREP SECURITY MODEL)
+      // =====================================================================
+      function ghError(res, isPull) {
+        if (res.status === 401) return 'Token 无效或已过期，请重新生成勾选 gist 权限的 Token';
+        if (res.status === 403) return '权限不足或触发限流，请确认 Token 勾选了 gist 权限';
+        if (res.status === 404) return isPull
+          ? '云端 Gist 不存在，请检查 Gist ID 或先上传一次'
+          : '云端 Gist 不存在，可点「清除 ID」后重新上传自动新建';
+        return null;
+      }
+
+      async function pushGist(silent) {
+        const auth = getGhAuth();
+        if (!auth.token) return;
+        try {
+          const safeContent = serializeSafe(state);
+          const url = auth.id ? ('https://api.github.com/gists/' + auth.id) : 'https://api.github.com/gists';
+          const res = await fetch(url, {
+            method: auth.id ? 'PATCH' : 'POST',
+            headers: {
+              Authorization: 'Bearer ' + auth.token,
+              Accept: 'application/vnd.github+json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              description: 'Simple Ledger Private Sync (AUD/CNY)',
+              public: false,
+              files: { [GIST_FILENAME]: { content: safeContent } },
+            }),
+          });
+          const errMsg = ghError(res, false);
+          if (errMsg) { if (!silent) showToast(errMsg, 'err'); return; }
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          setGhAuth({ id: data.id, last: new Date().toLocaleString() });
+          render();
+          if (!silent) showToast('☁️ 私有云端同步成功', 'ok');
+        } catch (e) {
+          if (!silent) showToast('同步失败: ' + e.message, 'err');
+        }
+      }
+
+      async function pullGist() {
+        const auth = getGhAuth();
+        if (!auth.token) return showToast('请先填写 GitHub Token', 'err');
+        try {
+          const headers = {
+            Authorization: 'Bearer ' + auth.token,
+            Accept: 'application/vnd.github+json',
+          };
+          let targetUrl = auth.id ? ('https://api.github.com/gists/' + auth.id) : null;
+          let foundId = auth.id;
+          if (!targetUrl) {
+            const res = await fetch('https://api.github.com/gists?per_page=100', { headers });
+            const errMsg = ghError(res, true);
+            if (errMsg) return showToast(errMsg, 'err');
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const list = await res.json();
+            const f = list.find(g => g.files && g.files[GIST_FILENAME]);
+            if (!f) return showToast('未在你的账号中找到云端账本备份', 'err');
+            targetUrl = f.url;
+            foundId = f.id;
+          }
+          const detRes = await fetch(targetUrl, { headers });
+          const errMsg = ghError(detRes, true);
+          if (errMsg) return showToast(errMsg, 'err');
+          if (!detRes.ok) throw new Error('HTTP ' + detRes.status);
+          const det = await detRes.json();
+          const fObj = det.files && det.files[GIST_FILENAME];
+          if (!fObj) return showToast('云端备份文件为空', 'err');
+          let content = fObj.content;
+          if (fObj.truncated && fObj.raw_url) {
+            const rawRes = await fetch(fObj.raw_url, { headers });
+            if (!rawRes.ok) throw new Error('拉取大文件失败 HTTP ' + rawRes.status);
+            content = await rawRes.text();
+          }
+          const clean = sanitizeForCloud(JSON.parse(content));
+          state = normalizeState(clean);
+          saveState(false);
+          setGhAuth({ id: foundId || det.id, last: new Date().toLocaleString() });
+          ui.homeMonth = getLatestDataMonth();
+          ui.report.monthKey = ui.homeMonth;
+          ui.modal = null;
+          render();
+          showToast(`☁️ 已拉取 ${state.transactions.length} 条云端账本记录`, 'ok');
+        } catch (e) {
+          showToast('拉取失败: ' + e.message, 'err');
+        }
+      }
+
+      // =====================================================================
+      // 13. PUBLIC CONTROLLER (window.APP)
+      // =====================================================================
+      window.APP = {
+        setTab(tab) {
+          ui.tab = tab;
+          render();
+        },
+        openModal(type, data = {}) {
+          ui.modal = { type, data };
+          renderModal();
+        },
+        closeModal() {
+          ui.modal = null;
+          renderModal();
+        },
+        toggleBaseCurrency() {
+          state.baseCurrency = state.baseCurrency === 'AUD' ? 'CNY' : 'AUD';
+          saveState();
+          render();
+          showToast(`已切换主显示币种为 ${state.baseCurrency}`, 'ok');
+        },
+        setBaseCurrency(cur) {
+          state.baseCurrency = cur === 'CNY' ? 'CNY' : 'AUD';
+          saveState();
+          render();
+        },
+        // Home & Quick Entry
+        shiftHomeMonth(delta) {
+          ui.homeMonth = shiftMonth(ui.homeMonth, delta);
+          ui.showAllMonthTx = false;
+          render();
+        },
+        toggleEntryPanel() {
+          ui.entryOpen = !ui.entryOpen;
+          render();
+        },
+        setEntryType(type) {
+          ui.entry.type = type;
+          ui.entry.cat1 = '';
+          ui.entry.cat2 = '';
+          ensureEntryCategory();
+          render();
+        },
+        setEntryField(field, val, silent = false) {
+          ui.entry[field] = val;
+          if (!silent) {
+            if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) {
+              this.recalcCrossToAmount();
+            }
+            render();
+          }
+        },
+        recalcCrossToAmount() {
+          const fromAcc = getAccountById(ui.entry.fromAccountId);
+          const toAcc = getAccountById(ui.entry.toAccountId);
+          const amt = parseFloat(ui.entry.amount);
+          if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && amt > 0) {
+            ui.entry.toAmount = String(round2(convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx.audToCny)));
+          } else {
+            ui.entry.toAmount = '';
+          }
+        },
+        onEntryAmountInput(val) {
+          ui.entry.amount = val;
+          const e = ui.entry;
+          const acc = e.type === 'transfer' ? getAccountById(e.fromAccountId) : getAccountById(e.accountId);
+          const cur = acc ? acc.currency : 'AUD';
+          const other = cur === 'AUD' ? 'CNY' : 'AUD';
+          const n = parseFloat(val) || 0;
+          const eqEl = $('entry-eq');
+          if (eqEl) eqEl.textContent = n > 0 ? `≈ ${fmtMoney(convertAmount(n, cur, other, state.fx.audToCny), other)}` : `1 AUD = ${state.fx.audToCny} CNY`;
+          if (e.type === 'transfer') {
+            this.recalcCrossToAmount();
+            const toEl = $('entry-to-amt');
+            if (toEl) toEl.value = ui.entry.toAmount;
+          }
+        },
+        swapTransferAccounts() {
+          const tmp = ui.entry.fromAccountId;
+          ui.entry.fromAccountId = ui.entry.toAccountId;
+          ui.entry.toAccountId = tmp;
+          this.recalcCrossToAmount();
+          render();
+        },
+        selectEntryCat1(name) {
+          ui.entry.cat1 = name;
+          const obj = (state.categories[ui.entry.type] || []).find(c => c.name === name);
+          ui.entry.cat2 = (obj && obj.children && obj.children[0]) || '';
+          render();
+        },
+        selectEntryCat2(name) {
+          ui.entry.cat2 = name;
+          render();
+        },
+        pickQuickMemo(memo) {
+          ui.entry.note = memo;
+          const el = $('entry-note');
+          if (el) el.value = memo;
+        },
+        submitEntry() {
+          const e = ui.entry;
+          const amt = round2(parseFloat(e.amount));
+          if (!(amt > 0)) return showToast('请输入大于 0 的金额', 'err');
+          const dt = fromDatetimeLocal(e.date);
+
+          if (e.type === 'transfer') {
+            const fromAcc = getAccountById(e.fromAccountId);
+            const toAcc = getAccountById(e.toAccountId);
+            if (!fromAcc || !toAcc) return showToast('请选择转出和转入账户', 'err');
+            if (fromAcc.id === toAcc.id) return showToast('转出和转入账户不能相同', 'err');
+            const isCross = fromAcc.currency !== toAcc.currency;
+            const toAmt = isCross
+              ? round2(parseFloat(e.toAmount) || convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx.audToCny))
+              : amt;
+            if (!(toAmt > 0)) return showToast('请输入有效的转入实收金额', 'err');
+            state.transactions.unshift({
+              id: uid('tx'),
+              type: 'transfer',
+              date: dt,
+              cat1: '', cat2: '',
+              fromAccountId: fromAcc.id,
+              toAccountId: toAcc.id,
+              currency: fromAcc.currency,
+              amount: amt,
+              toCurrency: toAcc.currency,
+              toAmount: toAmt,
+              fxRate: isCross ? state.fx.audToCny : undefined,
+              note: (e.note || '').trim(),
+            });
+          } else {
+            const acc = getAccountById(e.accountId);
+            if (!acc) return showToast('请先选择一个账户', 'err');
+            state.transactions.unshift({
+              id: uid('tx'),
+              type: e.type,
+              date: dt,
+              cat1: e.cat1 || (e.type === 'income' ? '其他收入' : '其他杂项'),
+              cat2: e.cat2 || '',
+              accountId: acc.id,
+              currency: acc.currency,
+              amount: amt,
+              note: (e.note || '').trim(),
+            });
+          }
+
+          ui.homeMonth = monthOnly(dt);
+          ui.entry.amount = '';
+          ui.entry.toAmount = '';
+          ui.entry.note = '';
+          ui.entry.date = toDatetimeLocal(nowDateTimeStr());
+          saveState();
+          render();
+          showToast('✅ 已记账', 'ok');
+        },
+        // Filters
+        setFilter(field, val) {
+          ui.filter[field] = val;
+          ui.showAllMonthTx = false;
+          render();
+          if (field === 'q') {
+            const el = $('filter-q');
+            if (el) { el.focus(); el.setSelectionRange(val.length, val.length); }
+          }
+        },
+        resetFilters() {
+          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all' };
+          render();
+        },
+        showAllTx() {
+          ui.showAllMonthTx = true;
+          render();
+        },
+        // Edit Transaction
+        openEditTx(id) {
+          const tx = state.transactions.find(x => x.id === id);
+          if (!tx) return;
+          ui.modal = { type: 'editTx', data: { id, cat1: tx.cat1, cat2: tx.cat2 } };
+          renderModal();
+        },
+        onEditTxCat1Change(newCat1) {
+          if (!ui.modal || ui.modal.type !== 'editTx') return;
+          const tx = state.transactions.find(x => x.id === ui.modal.data.id);
+          const cats = state.categories[tx.type === 'income' ? 'income' : 'expense'] || [];
+          const cObj = cats.find(c => c.name === newCat1);
+          ui.modal.data.cat1 = newCat1;
+          ui.modal.data.cat2 = (cObj && cObj.children && cObj.children[0]) || '';
+          renderModal();
+        },
+        saveEditTx(id) {
+          const tx = state.transactions.find(x => x.id === id);
+          if (!tx) return;
+          const dt = fromDatetimeLocal($('etx-date').value);
+          const amt = round2(parseFloat($('etx-amt').value));
+          if (tx.type !== 'adjust' && !(amt > 0)) return showToast('请输入大于 0 的金额', 'err');
+          tx.date = dt;
+          tx.note = ($('etx-note').value || '').trim();
+          if (tx.type === 'transfer') {
+            const fromAcc = getAccountById($('etx-from').value);
+            const toAcc = getAccountById($('etx-to').value);
+            if (!fromAcc || !toAcc || fromAcc.id === toAcc.id) return showToast('转出和转入账户无效', 'err');
+            tx.fromAccountId = fromAcc.id;
+            tx.toAccountId = toAcc.id;
+            tx.currency = fromAcc.currency;
+            tx.toCurrency = toAcc.currency;
+            tx.amount = amt;
+            tx.toAmount = round2(parseFloat($('etx-to-amt').value) || amt);
+          } else {
+            const acc = getAccountById($('etx-acc').value);
+            if (!acc) return showToast('账户无效', 'err');
+            tx.accountId = acc.id;
+            tx.currency = acc.currency;
+            tx.amount = amt;
+            if (tx.type !== 'adjust') {
+              tx.cat1 = $('etx-cat1').value;
+              tx.cat2 = $('etx-cat2') ? $('etx-cat2').value : '';
+            }
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已更新流水', 'ok');
+        },
+        deleteTx(id) {
+          state.transactions = state.transactions.filter(x => x.id !== id);
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已删除记录', 'ok');
+        },
+        // Accounts
+        openAccountModal(id) {
+          ui.modal = { type: 'account', data: { id } };
+          renderModal();
+        },
+        saveAccount(id) {
+          const name = ($('acc-name').value || '').trim();
+          if (!name) return showToast('请输入账户名称', 'err');
+          const cur = $('acc-cur').value === 'CNY' ? 'CNY' : 'AUD';
+          const grp = $('acc-grp').value;
+          if (id) {
+            const acc = getAccountById(id);
+            if (!acc) return;
+            const prevCur = acc.currency;
+            acc.name = name;
+            acc.currency = cur;
+            acc.group = grp;
+            acc.archived = !!($('acc-arch') && $('acc-arch').checked);
+            if (prevCur !== cur) {
+              // Keep transaction currencies aligned for single-account entries
+              state.transactions.forEach(t => {
+                if (t.accountId === acc.id) t.currency = cur;
+                if (t.fromAccountId === acc.id) t.currency = cur;
+                if (t.toAccountId === acc.id) t.toCurrency = cur;
+              });
+            }
+          } else {
+            const newAcc = {
+              id: uid('acc'),
+              name, currency: cur, group: grp,
+              archived: false, order: state.accounts.length,
+            };
+            state.accounts.push(newAcc);
+            const initBal = round2(parseFloat($('acc-init').value) || 0);
+            if (initBal !== 0) {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'adjust',
+                date: nowDateTimeStr(),
+                cat1: '', cat2: '',
+                accountId: newAcc.id,
+                currency: cur,
+                amount: initBal,
+                note: '开户初始余额',
+              });
+            }
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已保存账户', 'ok');
+        },
+        deleteAccount(id) {
+          const used = state.transactions.some(t => t.accountId === id || t.fromAccountId === id || t.toAccountId === id);
+          if (used) return showToast('该账户已有历史流水，请勾选「归档」代替删除', 'err');
+          if (state.accounts.length <= 1) return showToast('至少保留一个账户', 'err');
+          state.accounts = state.accounts.filter(a => a.id !== id);
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已删除账户', 'ok');
+        },
+        toggleArchivedAccounts() {
+          ui.showArchivedAcc = !ui.showArchivedAcc;
+          render();
+        },
+        openAdjustModal(id) {
+          ui.modal = { type: 'adjust', data: { id } };
+          renderModal();
+        },
+        saveAdjust(id) {
+          const acc = getAccountById(id);
+          if (!acc) return;
+          const target = round2(parseFloat($('adj-target').value));
+          if (Number.isNaN(target)) return showToast('请输入有效金额', 'err');
+          const curBal = computeAccountBalances()[acc.id] || 0;
+          const delta = round2(target - curBal);
+          if (delta === 0) { ui.modal = null; renderModal(); return showToast('余额无变化'); }
+          state.transactions.unshift({
+            id: uid('tx'),
+            type: 'adjust',
+            date: nowDateTimeStr(),
+            cat1: '', cat2: '',
+            accountId: acc.id,
+            currency: acc.currency,
+            amount: delta,
+            note: ($('adj-note').value || '').trim() || '余额变更',
+          });
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`已调整余额 (${fmtMoney(delta, acc.currency, { plus: true })})`, 'ok');
+        },
+        jumpToAccountTx(id) {
+          ui.tab = 'home';
+          ui.filter.accountId = id;
+          ui.filter.q = '';
+          render();
+        },
+        // FX
+        saveManualFx() {
+          const v = Number($('fx-rate-inp').value);
+          if (!(v > 0.1 && v < 100)) return showToast('请输入合理的汇率 (例如 4.69)', 'err');
+          state.fx = { audToCny: Math.round(v * 10000) / 10000, updatedAt: dateOnly(nowDateTimeStr()), source: 'manual' };
+          saveState();
+          render();
+          showToast(`汇率已更新：1 AUD = ${state.fx.audToCny} CNY`, 'ok');
+        },
+        async fetchLiveFx() {
+          try {
+            showToast('正在获取实时汇率...');
+            const res = await fetch('https://open.er-api.com/v6/latest/AUD');
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json();
+            const r = data && data.rates && Number(data.rates.CNY);
+            if (!(r > 0)) throw new Error('未返回 CNY 汇率');
+            state.fx = {
+              audToCny: Math.round(r * 10000) / 10000,
+              updatedAt: dateOnly(nowDateTimeStr()),
+              source: 'live',
+            };
+            saveState();
+            render();
+            showToast(`✅ 实时汇率：1 AUD = ${state.fx.audToCny} CNY`, 'ok');
+          } catch (e) {
+            showToast('获取实时汇率失败，请手动输入', 'err');
+          }
+        },
+        calcFx(from, val) {
+          const n = parseFloat(val);
+          if (Number.isNaN(n)) return;
+          if (from === 'AUD') $('calc-cny').value = round2(n * state.fx.audToCny);
+          else $('calc-aud').value = round2(n / state.fx.audToCny);
+        },
+        // Reports
+        setReportGran(g) {
+          ui.report.granularity = g;
+          ui.report.selectedCat = null;
+          render();
+        },
+        setReportMode(m) {
+          ui.report.mode = m;
+          ui.report.selectedCat = null;
+          render();
+        },
+        setReportCurrency(c) {
+          ui.report.currency = c;
+          render();
+        },
+        shiftReportPeriod(delta) {
+          const g = ui.report.granularity;
+          if (g === 'month') ui.report.monthKey = shiftPeriod('month', ui.report.monthKey, delta);
+          else if (g === 'quarter') ui.report.quarterKey = shiftPeriod('quarter', ui.report.quarterKey, delta);
+          else ui.report.yearKey = shiftPeriod('year', ui.report.yearKey, delta);
+          ui.report.selectedCat = null;
+          render();
+        },
+        selectReportCat(name) {
+          ui.report.selectedCat = (ui.report.selectedCat === name) ? null : name;
+          render();
+        },
+        // Categories
+        openCategoryManager(type) {
+          ui.catManageType = type;
+          ui.tab = 'settings';
+          render();
+        },
+        setCatManageType(type) {
+          ui.catManageType = type;
+          render();
+        },
+        openCatEditModal(catType, id) {
+          const cat = id ? (state.categories[catType] || []).find(c => c.id === id) : null;
+          ui.modal = { type: 'catEdit', data: { catType, id, icon: cat ? cat.icon : (catType === 'income' ? '💰' : '📦') } };
+          renderModal();
+        },
+        pickCatIcon(em) {
+          if (!ui.modal || ui.modal.type !== 'catEdit') return;
+          ui.modal.data.icon = em;
+          renderModal();
+        },
+        saveCat(catType, id) {
+          const name = ($('cat-name').value || '').trim();
+          if (!name) return showToast('请输入分类名称', 'err');
+          const subs = ($('cat-subs').value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean);
+          const list = state.categories[catType];
+          const icon = (ui.modal && ui.modal.data && ui.modal.data.icon) || '📦';
+          if (id) {
+            const cat = list.find(c => c.id === id);
+            if (!cat) return;
+            const oldName = cat.name;
+            cat.name = name;
+            cat.icon = icon;
+            cat.children = Array.from(new Set(subs));
+            if (oldName !== name) {
+              state.transactions.forEach(t => { if (t.type === catType && t.cat1 === oldName) t.cat1 = name; });
+            }
+          } else {
+            if (list.some(c => c.name === name)) return showToast('已存在同名分类', 'err');
+            list.push({
+              id: uid(catType === 'income' ? 'ci' : 'ce'),
+              name, icon,
+              color: CHART_COLORS[list.length % CHART_COLORS.length],
+              children: Array.from(new Set(subs)),
+            });
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已保存分类', 'ok');
+        },
+        deleteCat(catType, id) {
+          const list = state.categories[catType];
+          if (list.length <= 1) return showToast('至少保留一个分类', 'err');
+          state.categories[catType] = list.filter(c => c.id !== id);
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已删除分类', 'ok');
+        },
+        moveCat(catType, idx, delta) {
+          const list = state.categories[catType];
+          const target = idx + delta;
+          if (target < 0 || target >= list.length) return;
+          const [item] = list.splice(idx, 1);
+          list.splice(target, 0, item);
+          saveState();
+          render();
+        },
+        promptAddSubCat(catType, catId) {
+          const name = window.prompt('输入新的二级分类名称：');
+          if (!name || !name.trim()) return;
+          const cat = (state.categories[catType] || []).find(c => c.id === catId);
+          if (!cat) return;
+          const clean = name.trim();
+          if (!cat.children.includes(clean)) cat.children.push(clean);
+          saveState();
+          render();
+          showToast(`已添加「${clean}」`, 'ok');
+        },
+        deleteSubCat(catType, catId, subName) {
+          const cat = (state.categories[catType] || []).find(c => c.id === catId);
+          if (!cat) return;
+          cat.children = cat.children.filter(s => s !== subName);
+          saveState();
+          render();
+        },
+        // Sync Actions
+        gistPush() {
+          const tk = ($('g-tk').value || '').trim();
+          if (!tk) return showToast('请先粘贴 GitHub Token', 'err');
+          setGhAuth({ token: tk });
+          pushGist(false);
+        },
+        gistPull() {
+          const tk = ($('g-tk').value || '').trim();
+          if (tk) setGhAuth({ token: tk });
+          pullGist();
+        },
+        clearGistId() {
+          setGhAuth({ id: '' });
+          renderModal();
+          showToast('已清除 Gist ID');
+        },
+        // Import / Export
+        async onXlsxSelected(input) {
+          const file = input.files && input.files[0];
+          input.value = '';
+          if (!file) return;
+          try {
+            showToast('正在解析随手记 Excel...');
+            const buf = await file.arrayBuffer();
+            ui.importPreview = await parseSuishoujiXlsx(buf, state.fx.audToCny);
+            ui.modal = { type: 'importPreview', data: {} };
+            renderModal();
+          } catch (e) {
+            showToast('Excel 解析失败: ' + e.message, 'err');
+          }
+        },
+        applyXlsxImport(mode) {
+          const p = ui.importPreview;
+          if (!p) return;
+          if (mode === 'replace') {
+            state.accounts = p.accounts;
+            state.categories = p.categories;
+            state.transactions = p.transactions;
+          } else {
+            // Merge accounts by name
+            const nameToId = {};
+            state.accounts.forEach(a => { nameToId[a.name] = a.id; });
+            const oldToNewId = {};
+            p.accounts.forEach(a => {
+              if (nameToId[a.name]) {
+                oldToNewId[a.id] = nameToId[a.name];
+              } else {
+                state.accounts.push(a);
+                nameToId[a.name] = a.id;
+                oldToNewId[a.id] = a.id;
+              }
+            });
+            // Merge categories
+            ['expense', 'income'].forEach(t => {
+              p.categories[t].forEach(c => {
+                const ex = state.categories[t].find(x => x.name === c.name);
+                if (ex) ex.children = Array.from(new Set([...ex.children, ...c.children]));
+                else state.categories[t].push(c);
+              });
+            });
+            // Dedup transactions by fingerprint
+            const fp = tx => `${tx.type}|${tx.date}|${tx.amount}|${tx.currency}|${tx.cat1}|${tx.cat2}|${tx.note}`;
+            const existingFps = new Set(state.transactions.map(fp));
+            p.transactions.forEach(tx => {
+              const remapped = {
+                ...tx,
+                id: uid('tx'),
+                accountId: tx.accountId ? (oldToNewId[tx.accountId] || tx.accountId) : '',
+                fromAccountId: tx.fromAccountId ? (oldToNewId[tx.fromAccountId] || tx.fromAccountId) : '',
+                toAccountId: tx.toAccountId ? (oldToNewId[tx.toAccountId] || tx.toAccountId) : '',
+              };
+              if (!existingFps.has(fp(remapped))) {
+                state.transactions.push(remapped);
+                existingFps.add(fp(remapped));
+              }
+            });
+            state.transactions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+          }
+          ui.importPreview = null;
+          ui.modal = null;
+          ui.homeMonth = getLatestDataMonth();
+          ui.report.monthKey = ui.homeMonth;
+          ui.tab = 'home';
+          saveState();
+          render();
+          showToast(`✅ 成功导入 ${state.transactions.length} 条记录`, 'ok');
+        },
+        async onJsonSelected(input) {
+          const file = input.files && input.files[0];
+          input.value = '';
+          if (!file) return;
+          try {
+            const text = await file.text();
+            const parsed = sanitizeForCloud(JSON.parse(text));
+            state = normalizeState(parsed);
+            ui.homeMonth = getLatestDataMonth();
+            ui.report.monthKey = ui.homeMonth;
+            ui.tab = 'home';
+            saveState();
+            render();
+            showToast(`✅ 已恢复 ${state.transactions.length} 条记录`, 'ok');
+          } catch (e) {
+            showToast('JSON 导入失败: ' + e.message, 'err');
+          }
+        },
+        exportJson() {
+          try {
+            const safe = serializeSafe(state);
+            const blob = new Blob([safe], { type: 'application/json;charset=utf-8' });
+            downloadBlob(blob, `simple_ledger_backup_${dateOnly(nowDateTimeStr())}.json`);
+            showToast('已导出脱敏 JSON 备份', 'ok');
+          } catch (e) {
+            showToast(e.message, 'err');
+          }
+        },
+        exportCsv() {
+          const header = ['类型', '日期', '一级分类', '二级分类', '账户/转出', '转入账户', '币种', '金额', '转入币种', '转入金额', '备注'];
+          const csvEsc = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+          const rows = [header.map(csvEsc).join(',')];
+          state.transactions.forEach(t => {
+            const acc1 = t.type === 'transfer' ? (getAccountById(t.fromAccountId)?.name || '') : (getAccountById(t.accountId)?.name || '');
+            const acc2 = t.type === 'transfer' ? (getAccountById(t.toAccountId)?.name || '') : '';
+            rows.push([
+              t.type, t.date, t.cat1, t.cat2, acc1, acc2,
+              t.currency, t.amount, t.toCurrency || '', t.toAmount ?? '', t.note,
+            ].map(csvEsc).join(','));
+          });
+          const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+          downloadBlob(blob, `simple_ledger_${dateOnly(nowDateTimeStr())}.csv`);
+          showToast('已导出 CSV', 'ok');
+        },
+        confirmResetLocal() {
+          if (!window.confirm('确定清空本机所有账本数据吗？建议先导出 JSON 或上传云端备份。')) return;
+          state = buildDefaultState();
+          saveState(false);
+          ui.homeMonth = monthOnly(nowDateTimeStr());
+          render();
+          showToast('已重置本地账本', 'ok');
+        },
+      };
+
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      // Boot
+      loadState();
+      render();
+    })();
+  </script>
+</body>
+</html>

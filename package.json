@@ -1,0 +1,11 @@
+{
+  "name": "ledger",
+  "private": true,
+  "description": "简账 - 个人多币种记账助手 (single-file PWA, AUD/CNY). Dev tooling only; the app itself has no build step.",
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0"
+  }
+}
