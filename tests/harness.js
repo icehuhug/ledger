@@ -9,12 +9,12 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const HTML_PATH = path.join(__dirname, '..', 'index.html');
 
 const EXPOSE = [
-  'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'GIST_FILENAME',
+  'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'FINNHUB_KEY', 'GIST_FILENAME',
   'DEFAULT_CATEGORIES', 'DEFAULT_ACCOUNTS',
   'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
-  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth',
+  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey',
   'buildDefaultState', 'normalizeState', 'loadState', 'saveState',
-  'computeAccountBalances', 'computeNetWorth', 'filterTransactionsForPeriod',
+  'computeAccountBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'getAccountDisplayValue', 'filterTransactionsForPeriod',
   'summarizeTransactions', 'buildCategoryBreakdown', 'buildTrendSeries',
   'parseSuishoujiXlsx', 'pushGist', 'pullGist', 'render', 'renderModal',
 ];

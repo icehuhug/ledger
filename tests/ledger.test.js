@@ -385,3 +385,114 @@ test('12. Subcategory icons can be customized and are displayed in entry modal a
     app.close();
   }
 });
+
+test('13. Manual investment valuation updates Net Worth and P/L without polluting income/expense reports', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const bankAcc = T.state.accounts.find(a => a.currency === 'CNY');
+    T.state.fx.audToCny = 5.0;
+
+    // Create domestic fund account (manual invest mode)
+    APP.openAccountModal(null);
+    $('acc-name').value = '纳指基金';
+    $('acc-cur').value = 'CNY';
+    $('acc-grp').value = 'invest';
+    $('acc-bal').value = '0';
+    APP.saveAccount('');
+    const fundAcc = T.state.accounts.find(a => a.name === '纳指基金');
+
+    // Transfer 10,000 CNY from bank into fund
+    T.state.transactions.push(
+      { id: 't_seed', type: 'adjust', date: '2026-12-01 00:00:00', accountId: bankAcc.id, currency: 'CNY', amount: 10000, note: '' },
+      { id: 't_buy', type: 'transfer', date: '2026-12-05 10:00:00', fromAccountId: bankAcc.id, toAccountId: fundAcc.id, currency: 'CNY', amount: 10000, toCurrency: 'CNY', toAmount: 10000, note: '' }
+    );
+
+    // Update current market value to 11,500 CNY (+1,500 unrealized profit)
+    APP.openValuationModal(fundAcc.id);
+    $('val-market').value = '11500';
+    APP.saveValuation(fundAcc.id);
+
+    const pf = T.computeInvestmentPortfolio('CNY');
+    assert.equal(pf.totalValue, 11500);
+    assert.equal(pf.totalCost, 10000);
+    assert.equal(pf.totalPL, 1500);
+    assert.equal(pf.totalPLPct, 15);
+
+    // Net Worth reflects 11,500 CNY = 2,300 AUD
+    assert.equal(T.computeNetWorth('AUD').netWorth, 2300);
+
+    // Income/Expense report is untouched (0 income, 0 expense!)
+    const mSum = T.summarizeTransactions(T.state.transactions, 'AUD', T.state.fx);
+    assert.equal(mSum.income, 0);
+    assert.equal(mSum.expense, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('14. US Stock holdings account calculates live quotes via Finnhub, isolates API key, and updates Net Worth', async () => {
+  const mockFetch = async (url) => {
+    if (url.includes('symbol=NVDA')) return { ok: true, status: 200, async json() { return { c: 150.0, dp: 2.5 }; } };
+    if (url.includes('symbol=VOO'))  return { ok: true, status: 200, async json() { return { c: 550.0, dp: -0.4 }; } };
+    return { ok: false, status: 404 };
+  };
+  const app = await loadApp({ fetch: mockFetch });
+  try {
+    const { T, APP, $ } = app;
+    T.state.fx.audToUsd = 0.5; // 1 USD = 2 AUD
+
+    // Create USD brokerage account in holdings mode with $200 cash
+    APP.openInvestAccountModal();
+    $('acc-name').value = 'IBKR 美股';
+    $('acc-cur').value = 'USD';
+    $('acc-grp').value = 'invest';
+    $('acc-invest-mode').value = 'holdings';
+    $('acc-bal').value = '200';
+    APP.saveAccount('');
+    const ibkr = T.state.accounts.find(a => a.name === 'IBKR 美股');
+    assert.equal(ibkr.investMode, 'holdings');
+
+    // Add 2 holdings: 10 NVDA @ $100, 2 VOO @ $500
+    APP.openHoldingModal(ibkr.id, null);
+    $('hold-sym').value = 'nvda';
+    $('hold-name').value = '英伟达';
+    $('hold-shares').value = '10';
+    $('hold-cost').value = '100';
+    $('hold-price').value = '';
+    APP.saveHolding(ibkr.id, '');
+
+    APP.openHoldingModal(ibkr.id, null);
+    $('hold-sym').value = 'VOO';
+    $('hold-name').value = '标普500';
+    $('hold-shares').value = '2';
+    $('hold-cost').value = '500';
+    $('hold-price').value = '';
+    APP.saveHolding(ibkr.id, '');
+
+    // Set Finnhub key (isolated from cloud JSON) and refresh live prices
+    T.setFinnhubKey('demo_finnhub_secret');
+    await APP.refreshStockPrices();
+
+    // Holdings value: 10*150 + 2*550 = 1500 + 1100 = 2600 USD; + $200 cash = $2800 USD = 5600 AUD
+    const pf = T.computeInvestmentPortfolio('USD');
+    assert.equal(pf.totalValue, 2800);
+    assert.equal(pf.totalCost, 2200); // $200 cash + $1000 + $1000
+    assert.equal(pf.totalPL, 600);
+    assert.equal(T.computeNetWorth('AUD').netWorth, 5600);
+
+    // Ensure Finnhub key is NEVER inside serialized cloud state, while holdings ARE preserved
+    const exported = T.serializeSafe(T.state);
+    assert.ok(!exported.includes('demo_finnhub_secret'));
+    const restored = T.normalizeState(JSON.parse(exported));
+    const rIbkr = restored.accounts.find(a => a.name === 'IBKR 美股');
+    assert.equal(rIbkr.holdings.length, 2);
+    assert.equal(rIbkr.holdings[0].price, 150);
+
+    // Render Investments tab without errors
+    APP.setTab('investments');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});

@@ -104,13 +104,16 @@
     }
     .tabs {
       max-width: 760px; margin: 0 auto;
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px;
     }
     .tabs button {
       border: 1px solid var(--border); background: #fff; color: var(--muted);
-      padding: 8px 4px; border-radius: 11px; font-size: 12.5px; font-weight: 700;
-      display: flex; align-items: center; justify-content: center; gap: 4px;
+      padding: 6px 2px; border-radius: 11px; font-size: 11px; font-weight: 700;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
       transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    @media (min-width: 480px) {
+      .tabs button { flex-direction: row; gap: 4px; font-size: 12.5px; padding: 8px 4px; }
     }
     .tabs button.active {
       background: var(--primary); color: #fff; border-color: var(--primary);
@@ -346,6 +349,23 @@
       .cur-strip-row:last-child { border-right: none; }
     }
 
+    /* Investments */
+    .hold-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 12px; border-bottom: 1px solid #f1efe9; cursor: pointer;
+    }
+    .hold-item:last-child { border-bottom: none; }
+    .hold-item:hover, .hold-item:active { background: #faf9f5; }
+    .ticker-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 2px 7px; border-radius: 7px; font-size: 12px; font-weight: 800;
+      background: #1f2933; color: #fff; letter-spacing: 0.3px;
+    }
+    .alloc-bar {
+      display: flex; height: 9px; border-radius: 999px; overflow: hidden;
+      background: #efede6; gap: 2px;
+    }
+
     /* Charts */
     .chart-wrap { width: 100%; overflow-x: auto; }
     .chart-svg { display: block; width: 100%; height: auto; }
@@ -463,6 +483,7 @@
       const TOKEN_KEY     = 'simple_ledger_gh_token';
       const GIST_KEY      = 'simple_ledger_gh_gist_id';
       const LAST_SYNC_KEY = 'simple_ledger_gh_last_sync';
+      const FINNHUB_KEY   = 'simple_ledger_finnhub_key';
       const GIST_FILENAME = 'simple_ledger_sync_data.json';
       const AUTH_KEYS     = { token: TOKEN_KEY, id: GIST_KEY, last: LAST_SYNC_KEY };
 
@@ -691,10 +712,20 @@
         });
       }
 
+      function getFinnhubKey() {
+        return (localStorage.getItem(FINNHUB_KEY) || '').trim();
+      }
+
+      function setFinnhubKey(k) {
+        const v = String(k || '').trim();
+        if (v) localStorage.setItem(FINNHUB_KEY, v);
+        else localStorage.removeItem(FINNHUB_KEY);
+      }
+
       function sanitizeForCloud(obj) {
         if (!obj || typeof obj !== 'object') return obj;
         if (Array.isArray(obj)) return obj.map(sanitizeForCloud);
-        const ban = { token: 1, ghToken: 1, githubToken: 1, gistToken: 1, secret: 1, auth: 1, gist: 1, sync: 1, pat: 1 };
+        const ban = { token: 1, ghToken: 1, githubToken: 1, gistToken: 1, secret: 1, auth: 1, gist: 1, sync: 1, pat: 1, finnhubKey: 1, apiKey: 1 };
         const out = {};
         for (const k of Object.keys(obj)) {
           if (!ban[k]) out[k] = sanitizeForCloud(obj[k]);
@@ -745,6 +776,18 @@
           accounts: Array.isArray(raw.accounts) && raw.accounts.length
             ? raw.accounts.map((a, idx) => {
                 const grp = GROUP_MAP[a.group] ? a.group : inferAccountGroup(a.name);
+                const holdings = Array.isArray(a.holdings)
+                  ? a.holdings.map(h => ({
+                      id: String(h.id || uid('h')),
+                      symbol: String(h.symbol || '').trim().toUpperCase(),
+                      name: String(h.name || '').trim(),
+                      shares: Math.max(0, Number(h.shares) || 0),
+                      avgCost: Math.max(0, Number(h.avgCost) || 0),
+                      price: Math.max(0, Number(h.price) || Number(h.avgCost) || 0),
+                      dayChangePct: (h.dayChangePct !== undefined && h.dayChangePct !== null && !Number.isNaN(Number(h.dayChangePct))) ? round2(h.dayChangePct) : null,
+                      priceUpdatedAt: h.priceUpdatedAt ? String(h.priceUpdatedAt) : '',
+                    })).filter(h => h.symbol)
+                  : [];
                 return {
                   id: String(a.id || uid('acc')),
                   name: String(a.name || '未命名账户').trim(),
@@ -753,6 +796,10 @@
                   icon: (a.icon && String(a.icon).trim()) || defaultAccountIcon(grp),
                   archived: !!a.archived,
                   order: typeof a.order === 'number' ? a.order : idx,
+                  investMode: a.investMode === 'holdings' ? 'holdings' : 'manual',
+                  valuationDelta: round2(a.valuationDelta || 0),
+                  valuationUpdatedAt: a.valuationUpdatedAt ? String(a.valuationUpdatedAt) : '',
+                  holdings,
                 };
               })
             : def.accounts,
@@ -856,13 +903,98 @@
         return bal;
       }
 
+      function getAccountHoldingsStats(acc) {
+        const list = (acc && Array.isArray(acc.holdings)) ? acc.holdings : [];
+        let marketValue = 0, costBasis = 0;
+        for (const h of list) {
+          const sh = Number(h.shares) || 0;
+          const pr = Number(h.price) || 0;
+          const ac = Number(h.avgCost) || 0;
+          marketValue += sh * pr;
+          costBasis += sh * ac;
+        }
+        const pl = marketValue - costBasis;
+        return {
+          marketValue: round2(marketValue),
+          costBasis: round2(costBasis),
+          pl: round2(pl),
+          plPct: costBasis > 0 ? round2((pl / costBasis) * 100) : 0,
+        };
+      }
+
+      function getAccountRealizedIncome(accId, txList = state.transactions) {
+        let sum = 0;
+        for (const t of txList) {
+          if (t.type === 'income' && t.accountId === accId) sum += Number(t.amount) || 0;
+        }
+        return round2(sum);
+      }
+
+      function getAccountDisplayValue(acc, balances) {
+        const book = (balances && balances[acc.id]) || 0;
+        if (acc.group !== 'invest') return book;
+        if (acc.investMode === 'holdings') {
+          return round2(book + getAccountHoldingsStats(acc).marketValue);
+        }
+        return round2(book + (Number(acc.valuationDelta) || 0));
+      }
+
+      function computeInvestmentPortfolio(baseCur = state.baseCurrency) {
+        const balances = computeAccountBalances();
+        const fx = state.fx;
+        const investAccs = state.accounts
+          .filter(a => a.group === 'invest' && !a.archived)
+          .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+        let totalValue = 0, totalCost = 0, totalPL = 0;
+        const byCur = { AUD: 0, CNY: 0, USD: 0 };
+        const details = investAccs.map(acc => {
+          const book = balances[acc.id] || 0;
+          const realized = getAccountRealizedIncome(acc.id);
+          if (acc.investMode === 'holdings') {
+            const hs = getAccountHoldingsStats(acc);
+            const value = round2(book + hs.marketValue);
+            const cost = round2(book + hs.costBasis);
+            const pl = round2(hs.pl + realized);
+            const plPct = cost > 0 ? round2((pl / cost) * 100) : 0;
+            const convVal = convertAmount(value, acc.currency, baseCur, fx);
+            const convCost = convertAmount(cost, acc.currency, baseCur, fx);
+            const convPL = convertAmount(pl, acc.currency, baseCur, fx);
+            totalValue += convVal; totalCost += convCost; totalPL += convPL;
+            byCur[acc.currency] = round2((byCur[acc.currency] || 0) + value);
+            return { acc, mode: 'holdings', cash: book, holdingsStats: hs, value, cost, realized, pl, plPct, convVal: round2(convVal) };
+          } else {
+            const delta = Number(acc.valuationDelta) || 0;
+            const value = round2(book + delta);
+            const netPrincipal = round2(book - realized);
+            const pl = round2(realized + delta);
+            const plPct = netPrincipal > 0 ? round2((pl / netPrincipal) * 100) : 0;
+            const convVal = convertAmount(value, acc.currency, baseCur, fx);
+            const convCost = convertAmount(netPrincipal > 0 ? netPrincipal : book, acc.currency, baseCur, fx);
+            const convPL = convertAmount(pl, acc.currency, baseCur, fx);
+            totalValue += convVal; totalCost += convCost; totalPL += convPL;
+            byCur[acc.currency] = round2((byCur[acc.currency] || 0) + value);
+            return { acc, mode: 'manual', book, netPrincipal, realized, delta, value, pl, plPct, convVal: round2(convVal) };
+          }
+        });
+
+        return {
+          totalValue: round2(totalValue),
+          totalCost: round2(totalCost),
+          totalPL: round2(totalPL),
+          totalPLPct: totalCost > 0 ? round2((totalPL / totalCost) * 100) : 0,
+          byCur,
+          details,
+        };
+      }
+
       function computeNetWorth(baseCur = state.baseCurrency) {
         const balances = computeAccountBalances();
         let totalAssets = 0, totalLiabilities = 0;
         let audTotal = 0, cnyTotal = 0, usdTotal = 0;
         for (const acc of state.accounts) {
           if (acc.archived) continue;
-          const b = balances[acc.id] || 0;
+          const b = getAccountDisplayValue(acc, balances);
           if (acc.currency === 'AUD') audTotal = round2(audTotal + b);
           else if (acc.currency === 'CNY') cnyTotal = round2(cnyTotal + b);
           else if (acc.currency === 'USD') usdTotal = round2(usdTotal + b);
@@ -1564,10 +1696,11 @@
         }
 
         const tabs = [
-          { id: 'home',     label: '记账', icon: '✏️' },
-          { id: 'accounts', label: '账户', icon: '🏦' },
-          { id: 'reports',  label: '报表', icon: '📊' },
-          { id: 'settings', label: '设置', icon: '⚙️' },
+          { id: 'home',        label: '记账', icon: '✏️' },
+          { id: 'accounts',    label: '账户', icon: '🏦' },
+          { id: 'investments', label: '投资', icon: '📈' },
+          { id: 'reports',     label: '报表', icon: '📊' },
+          { id: 'settings',    label: '设置', icon: '⚙️' },
         ];
         $('main-tabs').innerHTML = tabs.map(t => `
           <button type="button" class="${ui.tab === t.id ? 'active' : ''}" onclick="APP.setTab('${t.id}')">
@@ -1818,7 +1951,12 @@
         const archivedCount = state.accounts.filter(a => a.archived).length;
         const nextCur = CURRENCY_CODES[(CURRENCY_CODES.indexOf(base) + 1) % CURRENCY_CODES.length];
 
-        const grouped = ACCOUNT_GROUPS.map(g => {
+        const investList = state.accounts
+          .filter(a => a.group === 'invest' && (ui.showArchivedAcc || !a.archived))
+          .sort((a, b) => (a.order || 0) - (b.order || 0));
+        const investSumBase = round2(investList.reduce((acc, a) => acc + convertAmount(getAccountDisplayValue(a, nw.balances), a.currency, base, fx), 0));
+
+        const grouped = ACCOUNT_GROUPS.filter(g => g.id !== 'invest').map(g => {
           const list = state.accounts
             .filter(a => a.group === g.id && (ui.showArchivedAcc || !a.archived))
             .sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -1877,6 +2015,22 @@
             ` : ''}
           </div>
 
+          <!-- Investment Portfolio Entry Card (Details live in dedicated 投资 tab) -->
+          ${investList.length ? `
+            <div class="card" style="padding:12px 14px;cursor:pointer" onclick="APP.setTab('investments')">
+              <div class="row-between">
+                <div>
+                  <div class="h3">📈 投资理财 (${investList.length} 个账户)</div>
+                  <div class="xs mt4">点击进入「投资」页查看持仓、收益与刷新美股股价</div>
+                </div>
+                <div class="row" style="gap:6px;flex-shrink:0">
+                  <span class="b mono" style="font-size:15px">${esc(fmtMoney(investSumBase, base))}</span>
+                  <span class="sm">›</span>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
           <!-- Grouped Accounts (Click row -> full history; Edit button -> edit & adjust balance) -->
           ${grouped.map(g => `
             <div class="card" style="padding:0;overflow:hidden">
@@ -1910,6 +2064,182 @@
               }).join('')}
             </div>
           `).join('')}
+        `;
+      }
+
+      function renderInvestments() {
+        const base = state.baseCurrency;
+        const fx = state.fx;
+        const pf = computeInvestmentPortfolio(base);
+        const nextCur = CURRENCY_CODES[(CURRENCY_CODES.indexOf(base) + 1) % CURRENCY_CODES.length];
+        const hasFinnhub = Boolean(getFinnhubKey());
+        const holdingsCount = pf.details.reduce((s, d) => s + ((d.acc.holdings && d.acc.holdings.length) || 0), 0);
+
+        // Allocation segments
+        const allocItems = pf.details
+          .filter(d => d.convVal > 0)
+          .sort((a, b) => b.convVal - a.convVal)
+          .map((d, idx) => ({
+            name: d.acc.name,
+            pct: pf.totalValue > 0 ? round2((d.convVal / pf.totalValue) * 100) : 0,
+            color: CHART_COLORS[idx % CHART_COLORS.length],
+          }));
+
+        return `
+          <!-- Portfolio Hero -->
+          <div class="card hero">
+            <div class="row-between">
+              <span class="muted-hero">投资组合总市值 (${base} 折算)</span>
+              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
+              </button>
+            </div>
+            <div class="hero-big mono mt4">${esc(fmtMoney(pf.totalValue, base))}</div>
+            <div class="muted-hero mt4">浮动盈亏仅计入净资产，不影响日常收支报表</div>
+            <div class="hero-grid">
+              <div>
+                <div class="hero-stat-lbl">累计净投入</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(pf.totalCost, base))}</div>
+              </div>
+              <div>
+                <div class="hero-stat-lbl">累计盈亏</div>
+                <div class="hero-stat-val mono">${esc(fmtMoney(pf.totalPL, base, { plus: true }))} (${pf.totalPL >= 0 ? '+' : ''}${pf.totalPLPct}%)</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Allocation Bar -->
+          ${allocItems.length ? `
+            <div class="card" style="padding:12px 14px">
+              <div class="row-between mb6">
+                <span class="h3">🥧 资产分布</span>
+                <span class="xs">${pf.details.length} 个投资账户</span>
+              </div>
+              <div class="alloc-bar">
+                ${allocItems.map(it => `<div style="width:${Math.max(2, it.pct)}%;background:${it.color}" title="${esc(it.name)} ${it.pct}%"></div>`).join('')}
+              </div>
+              <div class="row wrap mt8" style="gap:10px;font-size:11.5px;color:var(--muted)">
+                ${allocItems.map(it => `
+                  <span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${it.color};margin-right:4px"></span>${esc(it.name)} ${it.pct}%</span>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Action Bar -->
+          <div class="row wrap mb10">
+            <button type="button" class="btn sm" onclick="APP.openInvestAccountModal()">＋ 新增投资账户</button>
+            <button type="button" class="btn sm soft" onclick="APP.refreshStockPrices()">🔄 刷新美股股价${holdingsCount ? ` (${holdingsCount})` : ''}</button>
+            <button type="button" class="btn sm ghost" onclick="APP.openModal('finnhub')">${hasFinnhub ? '🔑 已配行情 Key' : '🔑 配置行情 Key'}</button>
+          </div>
+
+          ${!pf.details.length ? `
+            <div class="card empty">
+              <div style="font-size:32px;margin-bottom:6px">📈</div>
+              <div class="b">还没有投资账户</div>
+              <div class="sm mt4">点上方「＋ 新增投资账户」可创建美股券商账户（持仓自动刷新股价）或理财/国债/定存账户（手动更新市值）。</div>
+            </div>
+          ` : pf.details.map(d => {
+            const acc = d.acc;
+            const cur = acc.currency;
+            const plCls = d.pl > 0.004 ? 'tx-inc' : (d.pl < -0.004 ? 'tx-exp' : 'tx-mut');
+
+            if (d.mode === 'holdings') {
+              const holdings = acc.holdings || [];
+              return `
+                <div class="card" style="padding:0;overflow:hidden">
+                  <div style="padding:12px 14px;background:#faf9f5;border-bottom:1px solid var(--border)">
+                    <div class="row-between">
+                      <div class="acc-name">
+                        <span>${esc(acc.name)}</span>
+                        <span class="pill ${cur.toLowerCase()}">${cur}</span>
+                        <span class="pill inc">持仓报价</span>
+                      </div>
+                      <div class="row" style="gap:6px;flex-shrink:0">
+                        <div style="text-align:right">
+                          <div class="b mono" style="font-size:15.5px">${esc(fmtMoney(d.value, cur))}</div>
+                          ${cur !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(d.convVal, base))}</div>` : ''}
+                        </div>
+                        <button type="button" class="icon-btn" title="编辑账户" onclick="APP.openAccountModal('${esc(acc.id)}')">✏️</button>
+                      </div>
+                    </div>
+                    <div class="row-between mt8 xs mono" style="flex-wrap:wrap;gap:6px">
+                      <span>可用现金：<b>${esc(fmtMoney(d.cash, cur))}</b> · 持仓：<b>${esc(fmtMoney(d.holdingsStats.marketValue, cur))}</b></span>
+                      <span class="b ${plCls}">盈亏 ${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)</span>
+                    </div>
+                  </div>
+
+                  ${!holdings.length ? `
+                    <div class="empty sm" style="padding:18px 12px">暂无持仓股票，点下方「＋ 添加持仓」录入股票代码（如 NVDA、VOO、QQQ）与股数。</div>
+                  ` : holdings.map(h => {
+                    const mv = round2(h.shares * h.price);
+                    const cb = round2(h.shares * h.avgCost);
+                    const hpl = round2(mv - cb);
+                    const hplPct = cb > 0 ? round2((hpl / cb) * 100) : 0;
+                    const hCls = hpl > 0.004 ? 'tx-inc' : (hpl < -0.004 ? 'tx-exp' : 'tx-mut');
+                    return `
+                      <div class="hold-item" onclick="APP.openHoldingModal('${esc(acc.id)}', '${esc(h.id)}')">
+                        <div class="flex1">
+                          <div class="row" style="gap:6px;flex-wrap:wrap">
+                            <span class="ticker-badge">${esc(h.symbol)}</span>
+                            ${h.name ? `<span class="b" style="font-size:13px">${esc(h.name)}</span>` : ''}
+                            ${h.dayChangePct !== null ? `<span class="xs mono ${h.dayChangePct >= 0 ? 'tx-inc' : 'tx-exp'}">日${h.dayChangePct >= 0 ? '+' : ''}${h.dayChangePct}%</span>` : ''}
+                          </div>
+                          <div class="xs mono mt4">${h.shares} 股 · 成本 ${esc(fmtMoney(h.avgCost, cur))} · 现价 ${esc(fmtMoney(h.price, cur))}${h.priceUpdatedAt ? ` (${esc(h.priceUpdatedAt.slice(5, 16))})` : ''}</div>
+                        </div>
+                        <div style="text-align:right;flex-shrink:0">
+                          <div class="b mono" style="font-size:14.5px">${esc(fmtMoney(mv, cur))}</div>
+                          <div class="xs mono b ${hCls}">${esc(fmtMoney(hpl, cur, { plus: true }))} (${hpl >= 0 ? '+' : ''}${hplPct}%)</div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+
+                  <div class="row-between" style="padding:9px 12px;background:#fcfbf8;border-top:1px solid #f1efe9">
+                    <button type="button" class="btn xs soft" onclick="APP.openHoldingModal('${esc(acc.id)}', null)">＋ 添加持仓</button>
+                    <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 查看资金流水</button>
+                  </div>
+                </div>
+              `;
+            }
+
+            // Manual valuation account (招行理财, 兴业外币定存, 国债, 纳指, etc.)
+            return `
+              <div class="card" style="padding:12px 14px">
+                <div class="row-between">
+                  <div class="acc-name">
+                    <span>${esc(acc.name)}</span>
+                    <span class="pill ${cur.toLowerCase()}">${cur}</span>
+                    <span class="pill">手动市值</span>
+                  </div>
+                  <div class="row" style="gap:6px;flex-shrink:0">
+                    <div style="text-align:right">
+                      <div class="b mono" style="font-size:15.5px">${esc(fmtMoney(d.value, cur))}</div>
+                      ${cur !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(d.convVal, base))}</div>` : ''}
+                    </div>
+                    <button type="button" class="icon-btn" title="编辑账户" onclick="APP.openAccountModal('${esc(acc.id)}')">✏️</button>
+                  </div>
+                </div>
+                <div class="grid2 mt8">
+                  <div class="kpi-card" style="padding:8px 10px">
+                    <div class="kpi-lbl">净投入本金</div>
+                    <div class="kpi-val" style="font-size:13.5px">${esc(fmtMoney(d.netPrincipal, cur))}</div>
+                  </div>
+                  <div class="kpi-card" style="padding:8px 10px">
+                    <div class="kpi-lbl">累计收益${d.delta !== 0 ? ' (含浮盈)' : ''}</div>
+                    <div class="kpi-val ${plCls}" style="font-size:13.5px">${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)</div>
+                  </div>
+                </div>
+                <div class="row-between mt8">
+                  <span class="xs">${acc.valuationUpdatedAt ? `市值更新于 ${esc(acc.valuationUpdatedAt)}` : '按账面余额计价'}</span>
+                  <div class="row" style="gap:6px">
+                    <button type="button" class="btn xs soft" onclick="APP.openValuationModal('${esc(acc.id)}')">📊 更新市值</button>
+                    <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 流水</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
         `;
       }
 
@@ -2498,15 +2828,17 @@
         } else if (type === 'account') {
           const acc = data && data.id ? getAccountById(data.id) : null;
           const curBal = acc ? (computeAccountBalances()[acc.id] || 0) : 0;
-          const curName = acc ? acc.name : '';
-          const curCode = acc ? acc.currency : 'AUD';
-          const curGrp = acc ? acc.group : 'bank';
+          const curName = (data && data.draftName !== undefined) ? data.draftName : (acc ? acc.name : '');
+          const curCode = (data && data.draftCur) || (acc ? acc.currency : (data && data.defaultCur) || 'AUD');
+          const curGrp = (data && data.draftGrp) || (acc ? acc.group : (data && data.defaultGroup) || 'bank');
+          const curMode = (data && data.draftInvestMode) || (acc ? (acc.investMode || 'manual') : (data && data.defaultInvestMode) || 'manual');
+          const curBalDraft = (data && data.draftBal !== undefined) ? data.draftBal : (acc ? curBal : 0);
           title = acc ? '✏️ 编辑账户' : '➕ 新增账户';
           body = `
             <div class="col" style="gap:10px">
               <div>
                 <label class="lbl">账户名称</label>
-                <input id="acc-name" type="text" class="inp" placeholder="例如 CommBank / 美股券商 / 招行卡" value="${esc(curName)}" />
+                <input id="acc-name" type="text" class="inp" placeholder="例如 IBKR 美股 / CommBank / 招行卡" value="${esc(curName)}" />
               </div>
               <div class="grid2">
                 <div>
@@ -2519,14 +2851,23 @@
                 </div>
                 <div>
                   <label class="lbl">账户分组</label>
-                  <select id="acc-grp" class="sel">
+                  <select id="acc-grp" class="sel" onchange="APP.onAccountGroupChange(this.value)">
                     ${ACCOUNT_GROUPS.map(g => `<option value="${g.id}" ${curGrp === g.id ? 'selected' : ''}>${g.icon} ${esc(g.label)}</option>`).join('')}
                   </select>
                 </div>
               </div>
+              ${curGrp === 'invest' ? `
+                <div>
+                  <label class="lbl">投资估值模式</label>
+                  <select id="acc-invest-mode" class="sel">
+                    <option value="manual" ${curMode === 'manual' ? 'selected' : ''}>📝 手动更新市值（适合理财 / 国债 / 定存 / 国内基金）</option>
+                    <option value="holdings" ${curMode === 'holdings' ? 'selected' : ''}>📈 持仓自动报价（适合美股 / ETF 券商账户）</option>
+                  </select>
+                </div>
+              ` : ''}
               <div>
-                <label class="lbl">${acc ? `当前余额 (${curCode}) · 修改即自动平账` : '初始余额（可选，欠款可填负数）'}</label>
-                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(acc ? curBal : 0)}" />
+                <label class="lbl">${acc ? (curGrp === 'invest' && curMode === 'holdings' ? `可用现金余额 (${curCode}) · 修改即平账` : `当前账面余额 (${curCode}) · 修改即平账`) : (curGrp === 'invest' && curMode === 'holdings' ? '初始可用现金（可选，股票持仓创建后添加）' : '初始余额（可选，欠款可填负数）')}</label>
+                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(curBalDraft)}" />
                 ${acc ? `<div class="xs mt4">原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。</div>` : ''}
               </div>
               ${acc ? `
@@ -2539,6 +2880,81 @@
                 ${acc ? `<button type="button" class="btn danger flex1" onclick="APP.deleteAccount('${esc(acc.id)}')">删除账户</button>` : ''}
                 <button type="button" class="btn flex1" onclick="APP.saveAccount('${esc(acc ? acc.id : '')}')">保存</button>
               </div>
+            </div>
+          `;
+        } else if (type === 'holding') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const h = data.holdingId ? (acc.holdings || []).find(x => x.id === data.holdingId) : null;
+          title = h ? `✏️ 编辑持仓 · ${h.symbol}` : `➕ 添加持仓 · ${acc.name}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div class="grid2">
+                <div>
+                  <label class="lbl">股票 / ETF 代码</label>
+                  <input id="hold-sym" type="text" class="inp" style="text-transform:uppercase" placeholder="如 NVDA / VOO / QQQ" value="${esc(h ? h.symbol : '')}" />
+                </div>
+                <div>
+                  <label class="lbl">简称（可选）</label>
+                  <input id="hold-name" type="text" class="inp" placeholder="如 英伟达 / 标普500" value="${esc(h ? h.name : '')}" />
+                </div>
+              </div>
+              <div class="grid2">
+                <div>
+                  <label class="lbl">持有股数</label>
+                  <input id="hold-shares" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono" placeholder="如 10" value="${h ? h.shares : ''}" />
+                </div>
+                <div>
+                  <label class="lbl">持仓均价 (${acc.currency})</label>
+                  <input id="hold-cost" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono" placeholder="如 115.50" value="${h ? h.avgCost : ''}" />
+                </div>
+              </div>
+              <div>
+                <label class="lbl">当前股价 (${acc.currency}) · 可手填或稍后点「刷新美股股价」</label>
+                <input id="hold-price" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono" placeholder="留空默认等于成本价" value="${h ? h.price : ''}" />
+              </div>
+              <div class="row mt6">
+                ${h ? `<button type="button" class="btn danger flex1" onclick="APP.deleteHolding('${esc(acc.id)}', '${esc(h.id)}')">删除持仓</button>` : ''}
+                <button type="button" class="btn flex1" onclick="APP.saveHolding('${esc(acc.id)}', '${esc(h ? h.id : '')}')">保存</button>
+              </div>
+            </div>
+          `;
+        } else if (type === 'valuation') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const book = computeAccountBalances()[acc.id] || 0;
+          const curVal = round2(book + (Number(acc.valuationDelta) || 0));
+          title = `📊 更新当前市值 · ${acc.name}`;
+          body = `
+            <div class="card soft">
+              <div class="sm">账面余额（含已记入的利息/理财收入）</div>
+              <div class="h2 mono mt4">${esc(fmtMoney(book, acc.currency))}</div>
+              ${acc.valuationDelta ? `<div class="xs mt4">当前记录浮盈/浮亏：${esc(fmtMoney(acc.valuationDelta, acc.currency, { plus: true }))}</div>` : ''}
+            </div>
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">输入当前最新总市值 (${acc.currency})</label>
+                <input id="val-market" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${curVal}" />
+                <div class="xs mt4">仅更新此投资账户的估值与净资产总览，不会影响你任何月度/年度收支报表。</div>
+              </div>
+              <button type="button" class="btn full" onclick="APP.saveValuation('${esc(acc.id)}')">保存最新市值</button>
+            </div>
+          `;
+        } else if (type === 'finnhub') {
+          const fk = getFinnhubKey();
+          title = '🔑 美股实时行情配置 (Finnhub)';
+          body = `
+            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">
+              🔒 <b>本机隔离存储</b>：API Key 仅存在你当前浏览器，上传私有 Gist 或导出 JSON 均自动过滤，绝不外泄。
+            </div>
+            <div class="sm mb8">
+              免费获取方式（约 10 秒）：打开 <a href="https://finnhub.io/register" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700">finnhub.io</a> 注册免费账号，复制 Dashboard 上的 API Key 粘贴到下方即可支持一键刷新美股 & ETF（如 NVDA、VOO、QQQ、AAPL）实时价格。
+            </div>
+            <label class="lbl">Finnhub API Key</label>
+            <input id="fh-key" type="password" class="inp" placeholder="粘贴你的 Finnhub API Key（留空则清除）" value="${esc(fk)}" />
+            <div class="grid2 mt12">
+              <button type="button" class="btn ghost" onclick="APP.closeModal()">取消</button>
+              <button type="button" class="btn" onclick="APP.saveFinnhubKey()">保存并刷新股价</button>
             </div>
           `;
         } else if (type === 'subCatEdit') {
@@ -2675,6 +3091,7 @@
         const app = $('app');
         if (ui.tab === 'home') app.innerHTML = renderHome();
         else if (ui.tab === 'accounts') app.innerHTML = renderAccounts();
+        else if (ui.tab === 'investments') app.innerHTML = renderInvestments();
         else if (ui.tab === 'reports') app.innerHTML = renderReports();
         else app.innerHTML = renderSettings();
         renderModal();
@@ -3012,19 +3429,23 @@
           render();
           showToast('已删除记录', 'ok');
         },
-        // Accounts
+        // Accounts & Investments
         openAccountModal(id) {
           const acc = id ? getAccountById(id) : null;
           ui.modal = { type: 'account', data: { id, icon: acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦' } };
           renderModal();
         },
-        pickAccountIcon(em) {
+        openInvestAccountModal() {
+          ui.modal = { type: 'account', data: { id: null, defaultGroup: 'invest', defaultCur: 'USD', defaultInvestMode: 'holdings' } };
+          renderModal();
+        },
+        onAccountGroupChange(newGrp) {
           if (!ui.modal || ui.modal.type !== 'account') return;
-          ui.modal.data.icon = em;
+          ui.modal.data.draftGrp = newGrp;
           if ($('acc-name')) ui.modal.data.draftName = $('acc-name').value;
           if ($('acc-cur')) ui.modal.data.draftCur = $('acc-cur').value;
-          if ($('acc-grp')) ui.modal.data.draftGrp = $('acc-grp').value;
           if ($('acc-bal')) ui.modal.data.draftBal = $('acc-bal').value;
+          if ($('acc-invest-mode')) ui.modal.data.draftInvestMode = $('acc-invest-mode').value;
           renderModal();
         },
         saveAccount(id) {
@@ -3032,7 +3453,8 @@
           if (!name) return showToast('请输入账户名称', 'err');
           const cur = normCurrency($('acc-cur').value);
           const grp = $('acc-grp').value;
-          const icon = (ui.modal && ui.modal.data && ui.modal.data.icon) || defaultAccountIcon(grp);
+          const investMode = (grp === 'invest' && $('acc-invest-mode')) ? ($('acc-invest-mode').value === 'holdings' ? 'holdings' : 'manual') : 'manual';
+          const icon = defaultAccountIcon(grp);
           const targetBalRaw = $('acc-bal') ? parseFloat($('acc-bal').value) : NaN;
           let adjustMsg = '';
 
@@ -3045,6 +3467,8 @@
             acc.currency = cur;
             acc.group = grp;
             acc.icon = icon;
+            acc.investMode = investMode;
+            if (!Array.isArray(acc.holdings)) acc.holdings = [];
             acc.archived = !!($('acc-arch') && $('acc-arch').checked);
             if (prevCur !== cur) {
               state.transactions.forEach(t => {
@@ -3073,6 +3497,7 @@
             const newAcc = {
               id: uid('acc'),
               name, currency: cur, group: grp, icon,
+              investMode, valuationDelta: 0, valuationUpdatedAt: '', holdings: [],
               archived: false, order: state.accounts.length,
             };
             state.accounts.push(newAcc);
@@ -3094,6 +3519,123 @@
           saveState();
           render();
           showToast('已保存账户' + adjustMsg, 'ok');
+        },
+        openHoldingModal(accId, holdingId) {
+          ui.modal = { type: 'holding', data: { accId, holdingId } };
+          renderModal();
+        },
+        saveHolding(accId, holdingId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const sym = ($('hold-sym').value || '').trim().toUpperCase();
+          if (!sym) return showToast('请输入股票或 ETF 代码', 'err');
+          const name = ($('hold-name').value || '').trim();
+          const shares = Number($('hold-shares').value);
+          const avgCost = Number($('hold-cost').value);
+          const priceRaw = $('hold-price').value.trim();
+          const price = priceRaw === '' ? avgCost : Number(priceRaw);
+          if (!(shares >= 0) || Number.isNaN(shares)) return showToast('请输入有效股数', 'err');
+          if (!(avgCost >= 0) || Number.isNaN(avgCost)) return showToast('请输入有效成本价', 'err');
+          if (!(price >= 0) || Number.isNaN(price)) return showToast('请输入有效股价', 'err');
+          if (!Array.isArray(acc.holdings)) acc.holdings = [];
+          const nowStr = nowDateTimeStr();
+          if (holdingId) {
+            const h = acc.holdings.find(x => x.id === holdingId);
+            if (!h) return;
+            h.symbol = sym;
+            h.name = name;
+            h.shares = shares;
+            h.avgCost = avgCost;
+            if (price !== h.price) h.priceUpdatedAt = nowStr;
+            h.price = price;
+          } else {
+            acc.holdings.push({
+              id: uid('h'),
+              symbol: sym, name, shares, avgCost, price,
+              dayChangePct: null,
+              priceUpdatedAt: priceRaw !== '' ? nowStr : '',
+            });
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`已保存持仓 ${sym}`, 'ok');
+        },
+        deleteHolding(accId, holdingId) {
+          const acc = getAccountById(accId);
+          if (!acc || !Array.isArray(acc.holdings)) return;
+          acc.holdings = acc.holdings.filter(x => x.id !== holdingId);
+          ui.modal = null;
+          saveState();
+          render();
+          showToast('已删除持仓', 'ok');
+        },
+        openValuationModal(accId) {
+          ui.modal = { type: 'valuation', data: { accId } };
+          renderModal();
+        },
+        saveValuation(accId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const mv = round2(parseFloat($('val-market').value));
+          if (Number.isNaN(mv) || mv < 0) return showToast('请输入有效的当前市值', 'err');
+          const book = computeAccountBalances()[acc.id] || 0;
+          acc.valuationDelta = round2(mv - book);
+          acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`已更新「${acc.name}」市值为 ${fmtMoney(mv, acc.currency)}`, 'ok');
+        },
+        saveFinnhubKey() {
+          const k = ($('fh-key').value || '').trim();
+          setFinnhubKey(k);
+          ui.modal = null;
+          render();
+          if (k) {
+            this.refreshStockPrices();
+          } else {
+            showToast('已清除 Finnhub API Key');
+          }
+        },
+        async refreshStockPrices() {
+          const key = getFinnhubKey();
+          const targets = [];
+          state.accounts.forEach(acc => {
+            if (acc.group === 'invest' && acc.investMode === 'holdings' && !acc.archived) {
+              (acc.holdings || []).forEach(h => targets.push({ acc, h }));
+            }
+          });
+          if (!targets.length) return showToast('暂无可刷新的股票持仓，请先添加持仓', 'err');
+          if (!key) {
+            ui.modal = { type: 'finnhub', data: {} };
+            renderModal();
+            return;
+          }
+          showToast(`正在刷新 ${targets.length} 只股票报价...`);
+          let okCount = 0;
+          const nowStr = nowDateTimeStr();
+          await Promise.all(targets.map(async ({ h }) => {
+            try {
+              const res = await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(h.symbol)}&token=${encodeURIComponent(key)}`);
+              if (!res.ok) return;
+              const q = await res.json();
+              const p = Number(q && q.c) > 0 ? Number(q.c) : (Number(q && q.pc) > 0 ? Number(q.pc) : 0);
+              if (p > 0) {
+                h.price = round2(p);
+                h.dayChangePct = (q.dp !== undefined && q.dp !== null && !Number.isNaN(Number(q.dp))) ? round2(q.dp) : null;
+                h.priceUpdatedAt = nowStr;
+                okCount++;
+              }
+            } catch (e) {}
+          }));
+          if (okCount > 0) {
+            saveState();
+            render();
+            showToast(`✅ 已更新 ${okCount}/${targets.length} 只股票最新报价`, 'ok');
+          } else {
+            showToast('刷新失败：请检查 API Key 或股票代码（美股如 NVDA / VOO）', 'err');
+          }
         },
         deleteAccount(id) {
           const used = state.transactions.some(t => t.accountId === id || t.fromAccountId === id || t.toAccountId === id);
