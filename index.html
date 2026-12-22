@@ -41,6 +41,9 @@
       --cny-bg: #fef3e6;
       --cny-tx: #9a4a0c;
       --cny-bd: #f5cda3;
+      --usd-bg: #eef2ff;
+      --usd-tx: #3730a3;
+      --usd-bd: #c7d2fe;
       --text: #1f2933;
       --muted: #616e7c;
       --faint: #9aa5b1;
@@ -59,7 +62,10 @@
     }
     button, input, select, textarea { font: inherit; color: inherit; }
     button { cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-    input[type="date"], input[type="datetime-local"], input[type="month"] { min-width: 0; max-width: 100%; }
+    input[type="date"], input[type="datetime-local"], input[type="month"] {
+      width: 100%; min-width: 0; max-width: 100%; display: block;
+      -webkit-appearance: none; appearance: none;
+    }
 
     /* Sticky Topbar */
     .topbar {
@@ -197,6 +203,7 @@
     }
     .pill.aud { background: var(--aud-bg); color: var(--aud-tx); border-color: var(--aud-bd); }
     .pill.cny { background: var(--cny-bg); color: var(--cny-tx); border-color: var(--cny-bd); }
+    .pill.usd { background: var(--usd-bg); color: var(--usd-tx); border-color: var(--usd-bd); }
     .pill.exp { background: var(--red-bg); color: var(--red-tx); border-color: var(--red-bd); }
     .pill.inc { background: var(--green-bg); color: var(--green-tx); border-color: var(--green-bd); }
     .pill.trf { background: var(--blue-bg); color: var(--blue-tx); border-color: var(--blue-bd); }
@@ -316,10 +323,17 @@
     .acc-item {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: 11px 12px; border-bottom: 1px solid #f1efe9;
+      cursor: pointer; transition: background 0.1s;
     }
     .acc-item:last-child { border-bottom: none; }
-    .acc-name { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
-    .acc-bal { font-size: 15.5px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+    .acc-item:hover, .acc-item:active { background: #faf9f5; }
+    .acc-ico {
+      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center; font-size: 19px;
+      background: #f5f3ec; border: 1px solid #ebe8de;
+    }
+    .acc-name { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .acc-bal { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
 
     /* Charts */
     .chart-wrap { width: 100%; overflow-x: auto; }
@@ -441,9 +455,12 @@
       const AUTH_KEYS     = { token: TOKEN_KEY, id: GIST_KEY, last: LAST_SYNC_KEY };
 
       const CURRENCIES = {
-        AUD: { code: 'AUD', symbol: 'A$', label: '澳元', flag: '🇦🇺' },
-        CNY: { code: 'CNY', symbol: '¥',  label: '人民币', flag: '🇨🇳' },
+        AUD: { code: 'AUD', symbol: 'A$',  label: '澳元', flag: '🇦🇺' },
+        CNY: { code: 'CNY', symbol: '¥',   label: '人民币', flag: '🇨🇳' },
+        USD: { code: 'USD', symbol: 'US$', label: '美元', flag: '🇺🇸' },
       };
+      const CURRENCY_CODES = ['AUD', 'CNY', 'USD'];
+      const normCurrency = c => (CURRENCIES[c] ? c : 'AUD');
 
       const ACCOUNT_GROUPS = [
         { id: 'bank',    label: '银行储蓄', icon: '🏦' },
@@ -454,6 +471,12 @@
       ];
       const GROUP_MAP = Object.fromEntries(ACCOUNT_GROUPS.map(g => [g.id, g]));
 
+      const ACCOUNT_ICONS = [
+        '🏦','💳','💵','💰','📱','🪙','📈','📊','🏛️','💎',
+        '🎁','🛒','✈️','🏠','🚗','💼','🧧','🐷','🌐','🔒',
+      ];
+      const defaultAccountIcon = group => (GROUP_MAP[group] ? GROUP_MAP[group].icon : '🏦');
+
       const CHART_COLORS = [
         '#2f6346', '#e06d53', '#3b82f6', '#d97706', '#8b5cf6',
         '#0d9488', '#db2777', '#65a30d', '#ea580c', '#6366f1',
@@ -461,9 +484,36 @@
       ];
 
       const EMOJI_CHOICES = [
-        '🍽️','🏠','🚗','🛍️','👶','🏥','🎮','🎁','📦','💼',
-        '💰','📈','☕','✈️','📚','🐾','💡','🧾','🏦','💳',
+        '🍽️','🥬','🍜','🍓','🧋','🧂','🍲','☕',
+        '🏠','🔑','🏡','🏢','⚡','💧','🔥','📶','📱','🛡️','🧾','💇',
+        '🛍️','🧻','👕','🧴','🧼','🧹','🛒','🍳','💻','📮',
+        '🚗','🚇','🚌','🚆','🚕','✈️','⛽','🔧',
+        '👶','🍼','🥣','🧸','🎓','🩺','🤱','🏥','💊',
+        '🎮','🧳','🏊','🍻','🎤','🎁','❤️','📦','📉',
+        '💼','💵','🏆','⏰','🏘️','💰','♻️','↩️','🏦','🪙','🧧','📈','✨','🐾','📚','💡',
       ];
+
+      const DEFAULT_SUBCAT_ICONS = {
+        '买菜做饭': '🥬', '早午晚餐': '🍜', '零食水果': '🍓', '饮料酒水': '🧋', '柴米油盐': '🧂', '外出美食': '🍲',
+        '房租': '🔑', '房贷': '🏡', '物业费': '🏢', '电费': '⚡', '水费': '💧', '燃气费': '🔥', '网费': '📶', '手机话费': '📱', '保险': '🛡️', '补税': '🧾', '理发': '💇',
+        '日常用品': '🧻', '服装': '👕', '美妆护肤': '🧴', '洗护用品': '🧼', '清洁用品': '🧹', '超市购物': '🛒', '厨房用品': '🍳', '电子数码': '💻', '运费': '📮',
+        '地铁': '🚇', '公交': '🚌', '火车': '🚆', '打车': '🚕', '飞机': '✈️', '加油': '⛽', '养车': '🔧',
+        '宝宝用品': '🍼', '宝宝食品': '🥣', '宝宝其他': '🧸', '子女学费': '🎓', '医疗护理': '🩺', '妈妈用品': '🤱',
+        '治疗费': '🏥', '药品费': '💊',
+        '旅游': '🧳', '运动': '🏊', '聚会': '🍻', 'K歌': '🎤',
+        '孝敬长辈': '❤️',
+        '其他支出': '📦', '烂账损失': '📉',
+        '工资收入': '💵', '奖金收入': '🏆', '加班收入': '⏰', '经营所得': '🏘️',
+        '利息收入': '🏦', '理财收入': '📈', '退款返款': '↩️', '返利': '🪙', '卖二手': '♻️', '礼金收入': '🧧', '意外来钱': '✨', '医疗报销': '🩺',
+      };
+
+      function buildChildIconsMap(children, existing = {}) {
+        const out = {};
+        (children || []).forEach(ch => {
+          out[ch] = (existing && existing[ch]) || DEFAULT_SUBCAT_ICONS[ch] || '';
+        });
+        return out;
+      }
 
       const DEFAULT_CATEGORIES = {
         expense: [
@@ -482,11 +532,14 @@
           { id: 'ci_other', name: '其他收入', icon: '💰', color: '#0d9488', children: ['利息收入', '理财收入', '退款返款', '返利', '卖二手', '礼金收入', '意外来钱', '医疗报销'] },
         ],
       };
+      ['expense', 'income'].forEach(t => {
+        DEFAULT_CATEGORIES[t].forEach(c => { c.childIcons = buildChildIconsMap(c.children); });
+      });
 
       const DEFAULT_ACCOUNTS = [
-        { id: 'acc_aud_daily', name: '日常澳元卡', currency: 'AUD', group: 'bank', archived: false, order: 0 },
-        { id: 'acc_cny_bank',  name: '人民币储蓄卡', currency: 'CNY', group: 'bank', archived: false, order: 1 },
-        { id: 'acc_wechat',    name: '微信钱包', currency: 'CNY', group: 'wallet', archived: false, order: 2 },
+        { id: 'acc_aud_daily', name: '日常澳元卡', currency: 'AUD', group: 'bank', icon: '🏦', archived: false, order: 0 },
+        { id: 'acc_cny_bank',  name: '人民币储蓄卡', currency: 'CNY', group: 'bank', icon: '🏦', archived: false, order: 1 },
+        { id: 'acc_wechat',    name: '微信钱包', currency: 'CNY', group: 'wallet', icon: '📱', archived: false, order: 2 },
       ];
 
       // =====================================================================
@@ -560,13 +613,25 @@
         return `${sign}${cur.symbol}${Math.round(abs)}`;
       }
 
-      function convertAmount(amount, fromCur, toCur, audToCny) {
+      function convertAmount(amount, fromCur, toCur, fxOrCny) {
         const n = Number(amount) || 0;
         if (!fromCur || !toCur || fromCur === toCur) return n;
-        const rate = Number(audToCny) > 0 ? Number(audToCny) : 4.69;
-        if (fromCur === 'AUD' && toCur === 'CNY') return n * rate;
-        if (fromCur === 'CNY' && toCur === 'AUD') return n / rate;
-        return n;
+        let audToCny = 4.69, audToUsd = 0.65;
+        if (fxOrCny && typeof fxOrCny === 'object') {
+          if (Number(fxOrCny.audToCny) > 0) audToCny = Number(fxOrCny.audToCny);
+          if (Number(fxOrCny.audToUsd) > 0) audToUsd = Number(fxOrCny.audToUsd);
+        } else if (Number(fxOrCny) > 0) {
+          audToCny = Number(fxOrCny);
+          if (state && state.fx && Number(state.fx.audToUsd) > 0) audToUsd = Number(state.fx.audToUsd);
+        } else if (state && state.fx) {
+          if (Number(state.fx.audToCny) > 0) audToCny = Number(state.fx.audToCny);
+          if (Number(state.fx.audToUsd) > 0) audToUsd = Number(state.fx.audToUsd);
+        }
+        const toAud = fromCur === 'AUD' ? n : (fromCur === 'CNY' ? n / audToCny : (fromCur === 'USD' ? n / audToUsd : n));
+        if (toCur === 'AUD') return toAud;
+        if (toCur === 'CNY') return toAud * audToCny;
+        if (toCur === 'USD') return toAud * audToUsd;
+        return toAud;
       }
 
       function getAccountById(id) {
@@ -575,7 +640,14 @@
 
       function getCatMeta(type, cat1) {
         const list = (state.categories && state.categories[type]) || [];
-        return list.find(c => c.name === cat1) || { name: cat1 || '未分类', icon: type === 'income' ? '💰' : '📦', color: '#64748b', children: [] };
+        return list.find(c => c.name === cat1) || { name: cat1 || '未分类', icon: type === 'income' ? '💰' : '📦', color: '#64748b', children: [], childIcons: {} };
+      }
+
+      function getSubCatIcon(type, cat1, cat2) {
+        const meta = getCatMeta(type, cat1);
+        if (cat2 && meta.childIcons && meta.childIcons[cat2]) return meta.childIcons[cat2];
+        if (cat2 && DEFAULT_SUBCAT_ICONS[cat2]) return DEFAULT_SUBCAT_ICONS[cat2];
+        return meta.icon || (type === 'income' ? '💰' : '📦');
       }
 
       function inferAccountGroup(name) {
@@ -636,6 +708,7 @@
           baseCurrency: 'AUD',
           fx: {
             audToCny: 4.69,
+            audToUsd: 0.65,
             updatedAt: dateOnly(nowDateTimeStr()),
             source: 'default',
           },
@@ -650,40 +723,53 @@
         if (!raw || typeof raw !== 'object') return def;
         const s = {
           version: 1,
-          baseCurrency: (raw.baseCurrency === 'CNY') ? 'CNY' : 'AUD',
+          baseCurrency: normCurrency(raw.baseCurrency),
           fx: {
-            audToCny: Number(raw.fx && raw.fx.audToCny) > 0 ? round2(raw.fx.audToCny * 100) / 100 : 4.69,
+            audToCny: Number(raw.fx && raw.fx.audToCny) > 0 ? Math.round(Number(raw.fx.audToCny) * 10000) / 10000 : 4.69,
+            audToUsd: Number(raw.fx && raw.fx.audToUsd) > 0 ? Math.round(Number(raw.fx.audToUsd) * 10000) / 10000 : 0.65,
             updatedAt: (raw.fx && raw.fx.updatedAt) || def.fx.updatedAt,
             source: (raw.fx && raw.fx.source) || 'default',
           },
           accounts: Array.isArray(raw.accounts) && raw.accounts.length
-            ? raw.accounts.map((a, idx) => ({
-                id: String(a.id || uid('acc')),
-                name: String(a.name || '未命名账户').trim(),
-                currency: a.currency === 'CNY' ? 'CNY' : 'AUD',
-                group: GROUP_MAP[a.group] ? a.group : inferAccountGroup(a.name),
-                archived: !!a.archived,
-                order: typeof a.order === 'number' ? a.order : idx,
-              }))
+            ? raw.accounts.map((a, idx) => {
+                const grp = GROUP_MAP[a.group] ? a.group : inferAccountGroup(a.name);
+                return {
+                  id: String(a.id || uid('acc')),
+                  name: String(a.name || '未命名账户').trim(),
+                  currency: normCurrency(a.currency),
+                  group: grp,
+                  icon: (a.icon && String(a.icon).trim()) || defaultAccountIcon(grp),
+                  archived: !!a.archived,
+                  order: typeof a.order === 'number' ? a.order : idx,
+                };
+              })
             : def.accounts,
           categories: {
             expense: Array.isArray(raw.categories && raw.categories.expense) && raw.categories.expense.length
-              ? raw.categories.expense.map((c, i) => ({
-                  id: String(c.id || uid('ce')),
-                  name: String(c.name || '未分类').trim(),
-                  icon: c.icon || '📦',
-                  color: c.color || CHART_COLORS[i % CHART_COLORS.length],
-                  children: Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [],
-                }))
+              ? raw.categories.expense.map((c, i) => {
+                  const children = Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [];
+                  return {
+                    id: String(c.id || uid('ce')),
+                    name: String(c.name || '未分类').trim(),
+                    icon: c.icon || '📦',
+                    color: c.color || CHART_COLORS[i % CHART_COLORS.length],
+                    children,
+                    childIcons: buildChildIconsMap(children, c.childIcons),
+                  };
+                })
               : def.categories.expense,
             income: Array.isArray(raw.categories && raw.categories.income) && raw.categories.income.length
-              ? raw.categories.income.map((c, i) => ({
-                  id: String(c.id || uid('ci')),
-                  name: String(c.name || '其他收入').trim(),
-                  icon: c.icon || '💰',
-                  color: c.color || CHART_COLORS[i % CHART_COLORS.length],
-                  children: Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [],
-                }))
+              ? raw.categories.income.map((c, i) => {
+                  const children = Array.isArray(c.children) ? c.children.map(x => String(x).trim()).filter(Boolean) : [];
+                  return {
+                    id: String(c.id || uid('ci')),
+                    name: String(c.name || '其他收入').trim(),
+                    icon: c.icon || '💰',
+                    color: c.color || CHART_COLORS[i % CHART_COLORS.length],
+                    children,
+                    childIcons: buildChildIconsMap(children, c.childIcons),
+                  };
+                })
               : def.categories.income,
           },
           transactions: Array.isArray(raw.transactions)
@@ -696,9 +782,9 @@
                 accountId: t.accountId ? String(t.accountId) : '',
                 fromAccountId: t.fromAccountId ? String(t.fromAccountId) : '',
                 toAccountId: t.toAccountId ? String(t.toAccountId) : '',
-                currency: t.currency === 'CNY' ? 'CNY' : 'AUD',
+                currency: normCurrency(t.currency),
                 amount: round2(t.amount),
-                toCurrency: t.toCurrency ? (t.toCurrency === 'CNY' ? 'CNY' : 'AUD') : undefined,
+                toCurrency: t.toCurrency ? normCurrency(t.toCurrency) : undefined,
                 toAmount: t.toAmount !== undefined && t.toAmount !== null ? round2(t.toAmount) : undefined,
                 fxRate: Number(t.fxRate) > 0 ? Number(t.fxRate) : undefined,
                 note: t.note ? String(t.note) : '',
@@ -760,15 +846,15 @@
 
       function computeNetWorth(baseCur = state.baseCurrency) {
         const balances = computeAccountBalances();
-        const rate = state.fx.audToCny;
         let totalAssets = 0, totalLiabilities = 0;
-        let audTotal = 0, cnyTotal = 0;
+        let audTotal = 0, cnyTotal = 0, usdTotal = 0;
         for (const acc of state.accounts) {
           if (acc.archived) continue;
           const b = balances[acc.id] || 0;
           if (acc.currency === 'AUD') audTotal = round2(audTotal + b);
-          else cnyTotal = round2(cnyTotal + b);
-          const conv = convertAmount(b, acc.currency, baseCur, rate);
+          else if (acc.currency === 'CNY') cnyTotal = round2(cnyTotal + b);
+          else if (acc.currency === 'USD') usdTotal = round2(usdTotal + b);
+          const conv = convertAmount(b, acc.currency, baseCur, state.fx);
           if (conv >= 0) totalAssets += conv;
           else totalLiabilities += Math.abs(conv);
         }
@@ -776,6 +862,7 @@
           balances,
           audTotal,
           cnyTotal,
+          usdTotal,
           totalAssets: round2(totalAssets),
           totalLiabilities: round2(totalLiabilities),
           netWorth: round2(totalAssets - totalLiabilities),
@@ -832,20 +919,24 @@
         return `${key}年`;
       }
 
-      function summarizeTransactions(txs, targetCur, rate = state.fx.audToCny) {
+      function summarizeTransactions(txs, targetCur, fx = state.fx) {
         let income = 0, expense = 0;
-        let audInc = 0, audExp = 0, cnyInc = 0, cnyExp = 0;
+        let audInc = 0, audExp = 0, cnyInc = 0, cnyExp = 0, usdInc = 0, usdExp = 0;
         let incCount = 0, expCount = 0;
         for (const t of txs) {
           if (t.type !== 'income' && t.type !== 'expense') continue;
           const amt = Number(t.amount) || 0;
-          const conv = convertAmount(amt, t.currency, targetCur, rate);
+          const conv = convertAmount(amt, t.currency, targetCur, fx);
           if (t.type === 'income') {
             income += conv; incCount++;
-            if (t.currency === 'AUD') audInc += amt; else cnyInc += amt;
+            if (t.currency === 'AUD') audInc += amt;
+            else if (t.currency === 'CNY') cnyInc += amt;
+            else if (t.currency === 'USD') usdInc += amt;
           } else {
             expense += conv; expCount++;
-            if (t.currency === 'AUD') audExp += amt; else cnyExp += amt;
+            if (t.currency === 'AUD') audExp += amt;
+            else if (t.currency === 'CNY') cnyExp += amt;
+            else if (t.currency === 'USD') usdExp += amt;
           }
         }
         return {
@@ -855,36 +946,42 @@
           savingsRate: income > 0 ? round2(((income - expense) / income) * 100) : 0,
           audInc: round2(audInc), audExp: round2(audExp),
           cnyInc: round2(cnyInc), cnyExp: round2(cnyExp),
+          usdInc: round2(usdInc), usdExp: round2(usdExp),
           incCount, expCount,
         };
       }
 
-      function buildCategoryBreakdown(txs, type, targetCur, rate = state.fx.audToCny) {
+      function buildCategoryBreakdown(txs, type, targetCur, fx = state.fx) {
         const map = {};
         let total = 0;
         for (const t of txs) {
           if (t.type !== type) continue;
-          const conv = convertAmount(t.amount, t.currency, targetCur, rate);
+          const conv = convertAmount(t.amount, t.currency, targetCur, fx);
           total += conv;
           const c1 = t.cat1 || '未分类';
           const c2 = t.cat2 || '未细分';
           if (!map[c1]) {
             const meta = getCatMeta(type, c1);
-            map[c1] = { name: c1, icon: meta.icon, color: meta.color, amount: 0, count: 0, aud: 0, cny: 0, subs: {} };
+            map[c1] = { name: c1, icon: meta.icon, color: meta.color, amount: 0, count: 0, aud: 0, cny: 0, usd: 0, subs: {} };
           }
           map[c1].amount += conv;
           map[c1].count += 1;
-          if (t.currency === 'AUD') map[c1].aud += t.amount; else map[c1].cny += t.amount;
-          if (!map[c1].subs[c2]) map[c1].subs[c2] = { name: c2, amount: 0, count: 0, aud: 0, cny: 0 };
+          if (t.currency === 'AUD') map[c1].aud += t.amount;
+          else if (t.currency === 'CNY') map[c1].cny += t.amount;
+          else if (t.currency === 'USD') map[c1].usd += t.amount;
+          if (!map[c1].subs[c2]) map[c1].subs[c2] = { name: c2, icon: getSubCatIcon(type, c1, c2), amount: 0, count: 0, aud: 0, cny: 0, usd: 0 };
           map[c1].subs[c2].amount += conv;
           map[c1].subs[c2].count += 1;
-          if (t.currency === 'AUD') map[c1].subs[c2].aud += t.amount; else map[c1].subs[c2].cny += t.amount;
+          if (t.currency === 'AUD') map[c1].subs[c2].aud += t.amount;
+          else if (t.currency === 'CNY') map[c1].subs[c2].cny += t.amount;
+          else if (t.currency === 'USD') map[c1].subs[c2].usd += t.amount;
         }
         const items = Object.values(map).map((item, idx) => ({
           ...item,
           amount: round2(item.amount),
           aud: round2(item.aud),
           cny: round2(item.cny),
+          usd: round2(item.usd),
           pct: total > 0 ? round2((item.amount / total) * 100) : 0,
           color: item.color || CHART_COLORS[idx % CHART_COLORS.length],
           subList: Object.values(item.subs)
@@ -893,6 +990,7 @@
               amount: round2(s.amount),
               aud: round2(s.aud),
               cny: round2(s.cny),
+              usd: round2(s.usd),
               pctOfParent: item.amount > 0 ? round2((s.amount / item.amount) * 100) : 0,
               pctOfTotal: total > 0 ? round2((s.amount / total) * 100) : 0,
             }))
@@ -902,14 +1000,14 @@
       }
 
       function buildTrendSeries(granularity, periodKey, currencyFilter, targetCur) {
-        const rate = state.fx.audToCny;
+        const fx = state.fx;
         const series = [];
         if (granularity === 'year') {
           const y = Number(periodKey);
           for (let m = 1; m <= 12; m++) {
             const ym = `${y}-${pad2(m)}`;
             const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
-            const sum = summarizeTransactions(txs, targetCur, rate);
+            const sum = summarizeTransactions(txs, targetCur, fx);
             series.push({ key: ym, label: `${m}月`, income: sum.income, expense: sum.expense, net: sum.net });
           }
         } else if (granularity === 'quarter') {
@@ -918,7 +1016,7 @@
           for (let m = startM; m < startM + 3; m++) {
             const ym = `${y}-${pad2(m)}`;
             const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
-            const sum = summarizeTransactions(txs, targetCur, rate);
+            const sum = summarizeTransactions(txs, targetCur, fx);
             series.push({ key: ym, label: `${m}月`, income: sum.income, expense: sum.expense, net: sum.net });
           }
         } else {
@@ -926,7 +1024,7 @@
           for (let i = -5; i <= 0; i++) {
             const ym = shiftMonth(periodKey, i);
             const txs = filterTransactionsForPeriod('month', ym, currencyFilter);
-            const sum = summarizeTransactions(txs, targetCur, rate);
+            const sum = summarizeTransactions(txs, targetCur, fx);
             series.push({ key: ym, label: `${Number(ym.slice(5))}月`, income: sum.income, expense: sum.expense, net: sum.net, isCurrent: i === 0 });
           }
         }
@@ -1069,11 +1167,13 @@
           const clean = String(name || '').trim();
           if (!clean) return null;
           if (!accByName[clean]) {
+            const grp = inferAccountGroup(clean);
             const acc = {
               id: 'acc_' + accounts.length + '_' + Math.abs(hashStr(clean)).toString(36),
               name: clean,
-              currency: cur === 'CNY' ? 'CNY' : 'AUD',
-              group: inferAccountGroup(clean),
+              currency: normCurrency(cur),
+              group: grp,
+              icon: defaultAccountIcon(grp),
               archived: false,
               order: accounts.length,
             };
@@ -1122,7 +1222,7 @@
             date: String(r[1] || '').trim(),
             cat1: c1, cat2: c2,
             accountId: acc ? acc.id : '',
-            currency: acc ? acc.currency : ((r[5] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            currency: acc ? acc.currency : normCurrency((r[5] || '').trim()),
             amount: Math.abs(amt),
             note: String(r[12] || '').trim(),
           });
@@ -1141,7 +1241,7 @@
             date: String(r[1] || '').trim(),
             cat1: c1, cat2: c2,
             accountId: acc ? acc.id : '',
-            currency: acc ? acc.currency : ((r[5] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            currency: acc ? acc.currency : normCurrency((r[5] || '').trim()),
             amount: Math.abs(amt),
             note: String(r[12] || '').trim(),
           });
@@ -1152,7 +1252,7 @@
           if (!amt && !r[1]) return;
           const fromAcc = ensureAcc(r[4], (r[6] || '').trim());
           const toAcc = ensureAcc(r[5], (r[6] || '').trim());
-          const fromCur = fromAcc ? fromAcc.currency : ((r[6] || '').trim() === 'CNY' ? 'CNY' : 'AUD');
+          const fromCur = fromAcc ? fromAcc.currency : normCurrency((r[6] || '').trim());
           const toCur = toAcc ? toAcc.currency : fromCur;
           const isCross = fromCur !== toCur;
           const toAmt = isCross ? round2(convertAmount(Math.abs(amt), fromCur, toCur, fxRate)) : Math.abs(amt);
@@ -1185,7 +1285,7 @@
             date: String(r[1] || '').trim(),
             cat1: '', cat2: '',
             accountId: acc ? acc.id : '',
-            currency: acc ? acc.currency : ((r[6] || '').trim() === 'CNY' ? 'CNY' : 'AUD'),
+            currency: acc ? acc.currency : normCurrency((r[6] || '').trim()),
             amount: amt,
             note: String(r[13] || '').trim() || '余额变更',
           });
@@ -1205,19 +1305,21 @@
               const refSet = catMap[type][dc.name];
               const ordered = dc.children.filter(ch => refSet.has(ch));
               refSet.forEach(ch => { if (!ordered.includes(ch)) ordered.push(ch); });
-              out.push({ ...dc, children: ordered });
+              out.push({ ...dc, children: ordered, childIcons: buildChildIconsMap(ordered, dc.childIcons) });
               seen.add(dc.name);
             }
           });
           Object.keys(catMap[type]).forEach((k, i) => {
             if (seen.has(k)) return;
             const dc = defByName[k];
+            const kids = Array.from(catMap[type][k]);
             out.push({
               id: uid(type === 'income' ? 'ci' : 'ce'),
               name: k,
               icon: dc ? dc.icon : (type === 'income' ? '💰' : '📦'),
               color: dc ? dc.color : CHART_COLORS[(out.length + i) % CHART_COLORS.length],
-              children: Array.from(catMap[type][k]),
+              children: kids,
+              childIcons: buildChildIconsMap(kids),
             });
           });
           return out.length ? out : JSON.parse(JSON.stringify(defList));
@@ -1440,7 +1542,7 @@
       function renderTopbarAndNav() {
         const cur = CURRENCIES[state.baseCurrency];
         const fxBtn = $('fx-btn');
-        if (fxBtn) fxBtn.textContent = `${cur.symbol} ${cur.code} · 1:${state.fx.audToCny}`;
+        if (fxBtn) fxBtn.textContent = `${cur.symbol} ${cur.code} · 汇率`;
         const auth = getGhAuth();
         const syncBtn = $('sync-btn');
         if (syncBtn) {
@@ -1464,9 +1566,13 @@
 
       function renderHome() {
         const base = state.baseCurrency;
-        const rate = state.fx.audToCny;
+        const fx = state.fx;
         const monthTxs = filterTransactionsForPeriod('month', ui.homeMonth, 'ALL');
-        const mSum = summarizeTransactions(monthTxs, base, rate);
+        const mSum = summarizeTransactions(monthTxs, base, fx);
+        const expBreakParts = [];
+        if (mSum.audExp > 0) expBreakParts.push(fmtMoney(mSum.audExp, 'AUD'));
+        if (mSum.cnyExp > 0) expBreakParts.push(fmtMoney(mSum.cnyExp, 'CNY'));
+        if (mSum.usdExp > 0) expBreakParts.push(fmtMoney(mSum.usdExp, 'USD'));
 
         // Filtered transactions for display
         const f = ui.filter;
@@ -1520,8 +1626,8 @@
             <div class="mt10">
               <div class="muted-hero">本月支出 (${base} 折算)</div>
               <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
-              ${(mSum.audExp > 0 && mSum.cnyExp > 0) ? `
-                <div class="muted-hero mt4 mono">原币明细：${esc(fmtMoney(mSum.audExp, 'AUD'))} · ${esc(fmtMoney(mSum.cnyExp, 'CNY'))}</div>
+              ${expBreakParts.length > 1 ? `
+                <div class="muted-hero mt4 mono">原币明细：${esc(expBreakParts.join(' · '))}</div>
               ` : ''}
             </div>
             <div class="hero-grid">
@@ -1572,6 +1678,7 @@
                 <option value="all" ${f.currency === 'all' ? 'selected' : ''}>全部币种</option>
                 <option value="AUD" ${f.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
                 <option value="CNY" ${f.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
+                <option value="USD" ${f.currency === 'USD' ? 'selected' : ''}>仅 USD</option>
               </select>
             </div>
           </div>
@@ -1607,7 +1714,7 @@
             </div>
             ${dayKeys.map(day => {
               const list = byDay[day];
-              const dSum = summarizeTransactions(list, base, rate);
+              const dSum = summarizeTransactions(list, base, fx);
               return `
                 <div class="day-hdr">
                   <span>${esc(day)} ${weekdayLabel(day)}</span>
@@ -1618,7 +1725,7 @@
                   </span>
                 </div>
                 <div class="tx-list">
-                  ${list.map(t => renderTxRow(t, base, rate)).join('')}
+                  ${list.map(t => renderTxRow(t, base, fx)).join('')}
                 </div>
               `;
             }).join('')}
@@ -1669,13 +1776,13 @@
             </div>
           `;
         }
-        const meta = getCatMeta(t.type, t.cat1);
+        const subIcon = getSubCatIcon(t.type, t.cat1, t.cat2);
         const acc = getAccountById(t.accountId);
         const showEq = t.currency !== base;
         const eqVal = convertAmount(t.amount, t.currency, base, rate);
         return `
           <div class="tx-item" onclick="APP.openEditTx('${esc(t.id)}')">
-            <div class="tx-ico">${esc(meta.icon)}</div>
+            <div class="tx-ico">${esc(subIcon)}</div>
             <div class="tx-mid">
               <div class="tx-title">
                 <span>${esc(t.cat2 || t.cat1 || '未分类')}</span>
@@ -1695,15 +1802,16 @@
 
       function renderAccounts() {
         const base = state.baseCurrency;
-        const rate = state.fx.audToCny;
+        const fx = state.fx;
         const nw = computeNetWorth(base);
         const archivedCount = state.accounts.filter(a => a.archived).length;
+        const nextCur = CURRENCY_CODES[(CURRENCY_CODES.indexOf(base) + 1) % CURRENCY_CODES.length];
 
         const grouped = ACCOUNT_GROUPS.map(g => {
           const list = state.accounts
             .filter(a => a.group === g.id && (ui.showArchivedAcc || !a.archived))
             .sort((a, b) => (a.order || 0) - (b.order || 0));
-          const sumBase = list.reduce((acc, a) => acc + convertAmount(nw.balances[a.id] || 0, a.currency, base, rate), 0);
+          const sumBase = list.reduce((acc, a) => acc + convertAmount(nw.balances[a.id] || 0, a.currency, base, fx), 0);
           return { ...g, list, sumBase: round2(sumBase) };
         }).filter(g => g.list.length > 0);
 
@@ -1713,7 +1821,7 @@
             <div class="row-between">
               <span class="muted-hero">净资产总览 (${base} 折算)</span>
               <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
-                切换 ${base === 'AUD' ? 'CNY ¥' : 'AUD A$'} ⇄
+                切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
               </button>
             </div>
             <div class="hero-big mono mt4">${esc(fmtMoney(nw.netWorth, base))}</div>
@@ -1727,29 +1835,25 @@
                 <div class="hero-stat-val mono">${esc(fmtMoney(nw.totalLiabilities, base))}</div>
               </div>
               <div>
-                <div class="hero-stat-lbl">汇率</div>
-                <div class="hero-stat-val mono">1 : ${rate}</div>
+                <div class="hero-stat-lbl">参考汇率</div>
+                <div class="hero-stat-val mono" style="font-size:12.5px">¥${fx.audToCny} / $${fx.audToUsd}</div>
               </div>
             </div>
           </div>
 
-          <!-- Currency Breakdown + Actions -->
-          <div class="grid2 mb10">
-            <div class="card" style="margin:0;padding:11px 12px">
-              <div class="row-between">
-                <span class="pill aud">🇦🇺 AUD 资产</span>
-                <span class="xs">原币汇总</span>
-              </div>
-              <div class="b mono mt6" style="font-size:17px">${esc(fmtMoney(nw.audTotal, 'AUD'))}</div>
-              <div class="xs mono mt4">≈ ${esc(fmtMoney(convertAmount(nw.audTotal, 'AUD', 'CNY', rate), 'CNY'))}</div>
+          <!-- 3-Currency Breakdown -->
+          <div class="grid3 mb10">
+            <div class="card" style="margin:0;padding:10px">
+              <span class="pill aud">AUD</span>
+              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.audTotal, 'AUD'))}</div>
             </div>
-            <div class="card" style="margin:0;padding:11px 12px">
-              <div class="row-between">
-                <span class="pill cny">🇨🇳 CNY 资产</span>
-                <span class="xs">原币汇总</span>
-              </div>
-              <div class="b mono mt6" style="font-size:17px">${esc(fmtMoney(nw.cnyTotal, 'CNY'))}</div>
-              <div class="xs mono mt4">≈ ${esc(fmtMoney(convertAmount(nw.cnyTotal, 'CNY', 'AUD', rate), 'AUD'))}</div>
+            <div class="card" style="margin:0;padding:10px">
+              <span class="pill cny">CNY</span>
+              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.cnyTotal, 'CNY'))}</div>
+            </div>
+            <div class="card" style="margin:0;padding:10px">
+              <span class="pill usd">USD</span>
+              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.usdTotal, 'USD'))}</div>
             </div>
           </div>
 
@@ -1765,7 +1869,7 @@
             ` : ''}
           </div>
 
-          <!-- Grouped Accounts -->
+          <!-- Grouped Accounts (Click row -> full history; Edit button -> edit & adjust balance) -->
           ${grouped.map(g => `
             <div class="card" style="padding:0;overflow:hidden">
               <div class="row-between" style="padding:10px 12px;background:#faf9f5;border-bottom:1px solid var(--border)">
@@ -1774,24 +1878,26 @@
               </div>
               ${g.list.map(acc => {
                 const b = nw.balances[acc.id] || 0;
-                const conv = convertAmount(b, acc.currency, base, rate);
+                const conv = convertAmount(b, acc.currency, base, fx);
+                const ico = acc.icon || defaultAccountIcon(acc.group);
                 return `
-                  <div class="acc-item">
+                  <div class="acc-item" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">
+                    <div class="acc-ico">${esc(ico)}</div>
                     <div class="flex1">
                       <div class="acc-name">
                         <span>${esc(acc.name)}</span>
                         <span class="pill ${acc.currency.toLowerCase()}">${acc.currency}</span>
                         ${acc.archived ? '<span class="pill">已归档</span>' : ''}
                       </div>
-                      <div class="row mt6" style="gap:5px">
-                        <button type="button" class="btn xs ghost" onclick="APP.openAdjustModal('${esc(acc.id)}')">⚖️ 平账</button>
-                        <button type="button" class="btn xs ghost" onclick="APP.openAccountModal('${esc(acc.id)}')">✏️ 编辑</button>
-                        <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 明细</button>
-                      </div>
+                      <div class="xs mt4">点击查看全部明细</div>
                     </div>
-                    <div>
-                      <div class="acc-bal ${b < -0.004 ? 'tx-exp' : ''}">${esc(fmtMoney(b, acc.currency))}</div>
-                      ${acc.currency !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(conv, base))}</div>` : ''}
+                    <div class="row" style="gap:8px;flex-shrink:0">
+                      <div>
+                        <div class="acc-bal ${b < -0.004 ? 'tx-exp' : ''}">${esc(fmtMoney(b, acc.currency))}</div>
+                        ${acc.currency !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(conv, base))}</div>` : ''}
+                      </div>
+                      <button type="button" class="icon-btn" title="编辑账户与余额"
+                        onclick="event.stopPropagation();APP.openAccountModal('${esc(acc.id)}')">✏️</button>
                     </div>
                   </div>
                 `;
@@ -1803,15 +1909,15 @@
 
       function renderReports() {
         const r = ui.report;
-        const rate = state.fx.audToCny;
+        const fx = state.fx;
         const targetCur = r.currency === 'ALL' ? state.baseCurrency : r.currency;
         const pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
         const prevKey = shiftPeriod(r.granularity, pKey, -1);
 
         const curTxs = filterTransactionsForPeriod(r.granularity, pKey, r.currency);
         const prevTxs = filterTransactionsForPeriod(r.granularity, prevKey, r.currency);
-        const curSum = summarizeTransactions(curTxs, targetCur, rate);
-        const prevSum = summarizeTransactions(prevTxs, targetCur, rate);
+        const curSum = summarizeTransactions(curTxs, targetCur, fx);
+        const prevSum = summarizeTransactions(prevTxs, targetCur, fx);
 
         const pctDiff = (cur, prev) => {
           if (!prev) return null;
@@ -1822,14 +1928,22 @@
 
         const series = buildTrendSeries(r.granularity, pKey, r.currency, targetCur);
         const activeBreakdownType = r.mode === 'income' ? 'income' : 'expense';
-        const breakdown = buildCategoryBreakdown(curTxs, activeBreakdownType, targetCur, rate);
+        const breakdown = buildCategoryBreakdown(curTxs, activeBreakdownType, targetCur, fx);
 
         // Top 5 biggest transactions
         const topTx = curTxs
           .filter(t => t.type === activeBreakdownType)
-          .map(t => ({ ...t, convAmt: convertAmount(t.amount, t.currency, targetCur, rate) }))
+          .map(t => ({ ...t, convAmt: convertAmount(t.amount, t.currency, targetCur, fx) }))
           .sort((a, b) => b.convAmt - a.convAmt)
           .slice(0, 5);
+
+        const origParts = [];
+        const audV = r.mode === 'income' ? curSum.audInc : curSum.audExp;
+        const cnyV = r.mode === 'income' ? curSum.cnyInc : curSum.cnyExp;
+        const usdV = r.mode === 'income' ? curSum.usdInc : curSum.usdExp;
+        if (audV > 0) origParts.push('AUD ' + fmtMoney(audV, 'AUD'));
+        if (cnyV > 0) origParts.push('CNY ' + fmtMoney(cnyV, 'CNY'));
+        if (usdV > 0) origParts.push('USD ' + fmtMoney(usdV, 'USD'));
 
         return `
           <!-- Controls Card -->
@@ -1849,6 +1963,7 @@
                 <option value="ALL" ${r.currency === 'ALL' ? 'selected' : ''}>折算汇总 (${state.baseCurrency})</option>
                 <option value="AUD" ${r.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
                 <option value="CNY" ${r.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
+                <option value="USD" ${r.currency === 'USD' ? 'selected' : ''}>仅 USD</option>
               </select>
             </div>
             <div class="seg c3">
@@ -1899,11 +2014,8 @@
                   })()}</div>
                 </div>
               </div>
-              ${r.currency === 'ALL' ? `
-                <div class="sm mt8 mono">
-                  原币拆解：AUD ${esc(fmtMoney(r.mode === 'income' ? curSum.audInc : curSum.audExp, 'AUD'))} ·
-                  CNY ${esc(fmtMoney(r.mode === 'income' ? curSum.cnyInc : curSum.cnyExp, 'CNY'))}
-                </div>
+              ${(r.currency === 'ALL' && origParts.length) ? `
+                <div class="sm mt8 mono">原币拆解：${esc(origParts.join(' · '))}</div>
               ` : ''}
             `}
           </div>
@@ -1945,7 +2057,7 @@
                         <div class="subcat-box">
                           ${it.subList.map(sub => `
                             <div class="row-between" style="padding:3px 0;font-size:12px">
-                              <span>${esc(sub.name)} <span class="xs">(${sub.count}笔)</span></span>
+                              <span>${esc(sub.icon || '')} ${esc(sub.name)} <span class="xs">(${sub.count}笔)</span></span>
                               <span class="mono b">${esc(fmtMoney(sub.amount, targetCur))} <span class="xs">${sub.pctOfParent}%</span></span>
                             </div>
                           `).join('')}
@@ -1965,7 +2077,7 @@
                 <span class="h3">🏆 本期大额${activeBreakdownType === 'income' ? '收入' : '支出'} Top ${topTx.length}</span>
                 <span class="xs">按 ${targetCur} 排序</span>
               </div>
-              ${topTx.map(t => renderTxRow(t, targetCur, rate)).join('')}
+              ${topTx.map(t => renderTxRow(t, targetCur, fx)).join('')}
             </div>
           ` : ''}
         `;
@@ -2014,7 +2126,7 @@
             <div class="row-between">
               <div>
                 <div class="h2">💱 汇率与默认币种</div>
-                <div class="sm mt4">主显示币种：<b>${state.baseCurrency}</b> · 当前汇率：<b>1 AUD = ${state.fx.audToCny} CNY</b>（更新于 ${esc(state.fx.updatedAt)}）</div>
+                <div class="sm mt4">主显示币种：<b>${state.baseCurrency}</b> · <b>1 AUD = ${state.fx.audToCny} CNY / ${state.fx.audToUsd} USD</b>（更新于 ${esc(state.fx.updatedAt)}）</div>
               </div>
               <button type="button" class="btn sm soft" onclick="APP.openModal('fx')">修改</button>
             </div>
@@ -2026,6 +2138,7 @@
               <div class="h2">🏷️ 收入 / 支出分类管理</div>
               <button type="button" class="btn xs" onclick="APP.openCatEditModal('${catType}', null)">＋ 新增一级分类</button>
             </div>
+            <div class="xs mb8">点击任意二级分类标签可修改名称与图标，记账和流水会直接显示二级分类图标。</div>
             <div class="seg c2 mb10">
               <button type="button" class="${catType === 'expense' ? 'active exp' : ''}" onclick="APP.setCatManageType('expense')">支出分类 (${state.categories.expense.length})</button>
               <button type="button" class="${catType === 'income' ? 'active inc' : ''}" onclick="APP.setCatManageType('income')">收入分类 (${state.categories.income.length})</button>
@@ -2041,15 +2154,17 @@
                   </div>
                 </div>
                 <div class="cat-grid mt8">
-                  ${(c.children || []).map(sub => `
-                    <span class="pill" style="background:#fff;padding:3px 8px">
-                      ${esc(sub)}
-                      <button type="button" style="border:none;background:none;color:var(--faint);padding:0 0 0 4px;font-size:12px" title="删除二级分类"
-                        onclick="APP.deleteSubCat('${catType}', '${esc(c.id)}', '${esc(sub)}')">×</button>
-                    </span>
-                  `).join('')}
+                  ${(c.children || []).map(sub => {
+                    const sIcon = getSubCatIcon(catType, c.name, sub);
+                    return `
+                      <button type="button" class="pill" style="background:#fff;padding:4px 9px;cursor:pointer;color:var(--text)"
+                        onclick="APP.openSubCatEditModal('${catType}', '${esc(c.id)}', '${esc(sub)}')">
+                        <span>${esc(sIcon)}</span><span>${esc(sub)}</span>
+                      </button>
+                    `;
+                  }).join('')}
                   <button type="button" class="pill" style="background:var(--primary-soft);color:var(--primary);border-color:var(--primary-bd);cursor:pointer"
-                    onclick="APP.promptAddSubCat('${catType}', '${esc(c.id)}')">＋ 二级分类</button>
+                    onclick="APP.openSubCatEditModal('${catType}', '${esc(c.id)}', null)">＋ 二级分类</button>
                 </div>
               </div>
             `).join('')}
@@ -2080,7 +2195,7 @@
         if (type === 'entry') {
           syncUiDefaults();
           const e = ui.entry;
-          const rate = state.fx.audToCny;
+          const fx = state.fx;
           const balances = computeAccountBalances();
           const activeAccs = state.accounts.filter(a => !a.archived);
           const selAcc = getAccountById(e.accountId) || activeAccs[0];
@@ -2089,10 +2204,12 @@
           const entryCur = e.type === 'transfer'
             ? (fromAcc ? fromAcc.currency : 'AUD')
             : (selAcc ? selAcc.currency : 'AUD');
-          const otherCur = entryCur === 'AUD' ? 'CNY' : 'AUD';
+          const otherCur = entryCur === state.baseCurrency ? (entryCur === 'AUD' ? 'CNY' : 'AUD') : state.baseCurrency;
           const isCrossTransfer = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
           const amtNum = parseFloat(e.amount) || 0;
-          const eqText = amtNum > 0 ? `≈ ${fmtMoney(convertAmount(amtNum, entryCur, otherCur, rate), otherCur)}` : `1 AUD = ${rate} CNY`;
+          const eqText = amtNum > 0
+            ? `≈ ${fmtMoney(convertAmount(amtNum, entryCur, otherCur, fx), otherCur)}`
+            : `1 ${entryCur} ≈ ${round2(convertAmount(1, entryCur, otherCur, fx) * 100) / 100} ${otherCur}`;
           const catList = e.type === 'transfer' ? [] : (state.categories[e.type] || []);
           const activeCat1 = catList.find(c => c.name === e.cat1) || catList[0];
 
@@ -2124,14 +2241,14 @@
                 <div class="flex1">
                   <label class="lbl">转出账户</label>
                   <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
                   </select>
                 </div>
                 <button type="button" class="icon-btn" style="margin-top:18px" title="互换账户" onclick="APP.swapTransferAccounts()">⇄</button>
                 <div class="flex1">
                   <label class="lbl">转入账户</label>
                   <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
                   </select>
                 </div>
               </div>
@@ -2142,7 +2259,7 @@
                   <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
                 </div>
                 <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
-                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
                 </select>
               </div>
             `}
@@ -2159,7 +2276,7 @@
               <div class="card blue" style="padding:10px;margin-bottom:8px">
                 <div class="row-between mb6">
                   <span class="b" style="font-size:12.5px;color:var(--blue-tx)">💱 跨币种转账（${fromAcc.currency} → ${toAcc.currency}）</span>
-                  <span class="xs">参考汇率 1 AUD = ${rate} CNY</span>
+                  <span class="xs">参考 1 ${fromAcc.currency} ≈ ${round2(convertAmount(1, fromAcc.currency, toAcc.currency, fx) * 100) / 100} ${toAcc.currency}</span>
                 </div>
                 <div class="row">
                   <span class="sm">转入实收 (${toAcc.currency}):</span>
@@ -2185,17 +2302,20 @@
                 </div>
                 ${(activeCat1 && activeCat1.children && activeCat1.children.length) ? `
                   <div class="cat-grid mt6">
-                    ${activeCat1.children.map(sub => `
-                      <button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')">
-                        ${esc(sub)}
-                      </button>
-                    `).join('')}
+                    ${activeCat1.children.map(sub => {
+                      const sIcon = getSubCatIcon(e.type, activeCat1.name, sub);
+                      return `
+                        <button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')">
+                          <span>${esc(sIcon)}</span><span>${esc(sub)}</span>
+                        </button>
+                      `;
+                    }).join('')}
                   </div>
                 ` : ''}
               </div>
             ` : ''}
 
-            <div class="grid2 mb8">
+            <div class="col mb8" style="gap:8px">
               <div>
                 <label class="lbl">时间</label>
                 <input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}"
@@ -2246,35 +2366,48 @@
           `;
         } else if (type === 'fx') {
           title = '💱 汇率设置与快速换算';
+          const usdToCny = round2((state.fx.audToCny / state.fx.audToUsd) * 100) / 100;
           body = `
             <div class="mb10">
               <label class="lbl">默认总览与报表主币种</label>
-              <div class="seg c2">
-                <button type="button" class="${state.baseCurrency === 'AUD' ? 'active' : ''}" onclick="APP.setBaseCurrency('AUD')">🇦🇺 澳元 (AUD)</button>
-                <button type="button" class="${state.baseCurrency === 'CNY' ? 'active' : ''}" onclick="APP.setBaseCurrency('CNY')">🇨🇳 人民币 (CNY)</button>
+              <div class="seg c3">
+                <button type="button" class="${state.baseCurrency === 'AUD' ? 'active' : ''}" onclick="APP.setBaseCurrency('AUD')">🇦🇺 AUD</button>
+                <button type="button" class="${state.baseCurrency === 'CNY' ? 'active' : ''}" onclick="APP.setBaseCurrency('CNY')">🇨🇳 CNY</button>
+                <button type="button" class="${state.baseCurrency === 'USD' ? 'active' : ''}" onclick="APP.setBaseCurrency('USD')">🇺🇸 USD</button>
               </div>
             </div>
             <div class="card soft">
-              <div class="row-between mb6">
-                <span class="b">当前汇率：1 AUD = ? CNY</span>
+              <div class="row-between mb8">
+                <span class="b">基准汇率（以 1 AUD 计）</span>
                 <button type="button" class="btn xs soft" onclick="APP.fetchLiveFx()">🔄 获取实时汇率</button>
               </div>
-              <div class="row">
-                <input id="fx-rate-inp" type="number" step="0.0001" min="0.1" class="inp flex1 mono" value="${state.fx.audToCny}" />
-                <button type="button" class="btn sm" onclick="APP.saveManualFx()">保存汇率</button>
-              </div>
-              <div class="xs mt6">上次更新：${esc(state.fx.updatedAt)} · 来源：${esc(state.fx.source)}（1 CNY ≈ ${round2(1 / state.fx.audToCny * 100) / 100} AUD）</div>
-            </div>
-            <div class="card" style="margin-bottom:0">
-              <div class="b mb8">🧮 实时换算器</div>
-              <div class="grid2">
+              <div class="grid2 mb8">
                 <div>
-                  <label class="lbl">澳元 (AUD)</label>
-                  <input id="calc-aud" type="number" step="0.01" class="inp mono" value="100" oninput="APP.calcFx('AUD', this.value)" />
+                  <label class="lbl">1 AUD = ? CNY</label>
+                  <input id="fx-rate-cny" type="number" step="0.0001" min="0.1" class="inp sm mono" value="${state.fx.audToCny}" />
                 </div>
                 <div>
-                  <label class="lbl">人民币 (CNY)</label>
-                  <input id="calc-cny" type="number" step="0.01" class="inp mono" value="${round2(100 * state.fx.audToCny)}" oninput="APP.calcFx('CNY', this.value)" />
+                  <label class="lbl">1 AUD = ? USD</label>
+                  <input id="fx-rate-usd" type="number" step="0.0001" min="0.05" class="inp sm mono" value="${state.fx.audToUsd}" />
+                </div>
+              </div>
+              <button type="button" class="btn sm full" onclick="APP.saveManualFx()">保存汇率</button>
+              <div class="xs mt6">上次更新：${esc(state.fx.updatedAt)} · 来源：${esc(state.fx.source)}（折算 1 USD ≈ ${usdToCny} CNY）</div>
+            </div>
+            <div class="card" style="margin-bottom:0">
+              <div class="b mb8">🧮 三币种实时换算器</div>
+              <div class="grid3">
+                <div>
+                  <label class="lbl">AUD</label>
+                  <input id="calc-aud" type="number" step="0.01" class="inp sm mono" value="100" oninput="APP.calcFx('AUD', this.value)" />
+                </div>
+                <div>
+                  <label class="lbl">CNY</label>
+                  <input id="calc-cny" type="number" step="0.01" class="inp sm mono" value="${round2(100 * state.fx.audToCny)}" oninput="APP.calcFx('CNY', this.value)" />
+                </div>
+                <div>
+                  <label class="lbl">USD</label>
+                  <input id="calc-usd" type="number" step="0.01" class="inp sm mono" value="${round2(100 * state.fx.audToUsd)}" oninput="APP.calcFx('USD', this.value)" />
                 </div>
               </div>
             </div>
@@ -2356,42 +2489,84 @@
           `;
         } else if (type === 'account') {
           const acc = data && data.id ? getAccountById(data.id) : null;
+          const curBal = acc ? (computeAccountBalances()[acc.id] || 0) : 0;
+          const curIcon = (data && data.icon) || (acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦');
+          const curName = (data && data.draftName !== undefined) ? data.draftName : (acc ? acc.name : '');
+          const curCode = (data && data.draftCur) || (acc ? acc.currency : 'AUD');
+          const curGrp = (data && data.draftGrp) || (acc ? acc.group : 'bank');
+          const curBalDraft = (data && data.draftBal !== undefined) ? data.draftBal : (acc ? curBal : 0);
           title = acc ? '✏️ 编辑账户' : '➕ 新增账户';
           body = `
             <div class="col" style="gap:10px">
               <div>
                 <label class="lbl">账户名称</label>
-                <input id="acc-name" type="text" class="inp" placeholder="例如 CommBank / 招行卡 / 支付宝" value="${esc(acc ? acc.name : '')}" />
+                <input id="acc-name" type="text" class="inp" placeholder="例如 CommBank / 美股券商 / 招行卡" value="${esc(curName)}" />
+              </div>
+              <div>
+                <label class="lbl">账户图标</label>
+                <div class="cat-grid">
+                  ${ACCOUNT_ICONS.map(em => `
+                    <button type="button" class="cat-chip ${em === curIcon ? 'active' : ''}" onclick="APP.pickAccountIcon('${em}')">${em}</button>
+                  `).join('')}
+                </div>
               </div>
               <div class="grid2">
                 <div>
                   <label class="lbl">币种</label>
                   <select id="acc-cur" class="sel">
-                    <option value="AUD" ${(!acc || acc.currency === 'AUD') ? 'selected' : ''}>🇦🇺 AUD 澳元</option>
-                    <option value="CNY" ${(acc && acc.currency === 'CNY') ? 'selected' : ''}>🇨🇳 CNY 人民币</option>
+                    <option value="AUD" ${curCode === 'AUD' ? 'selected' : ''}>🇦🇺 AUD 澳元</option>
+                    <option value="CNY" ${curCode === 'CNY' ? 'selected' : ''}>🇨🇳 CNY 人民币</option>
+                    <option value="USD" ${curCode === 'USD' ? 'selected' : ''}>🇺🇸 USD 美元</option>
                   </select>
                 </div>
                 <div>
                   <label class="lbl">账户分组</label>
                   <select id="acc-grp" class="sel">
-                    ${ACCOUNT_GROUPS.map(g => `<option value="${g.id}" ${(acc ? acc.group : 'bank') === g.id ? 'selected' : ''}>${g.icon} ${esc(g.label)}</option>`).join('')}
+                    ${ACCOUNT_GROUPS.map(g => `<option value="${g.id}" ${curGrp === g.id ? 'selected' : ''}>${g.icon} ${esc(g.label)}</option>`).join('')}
                   </select>
                 </div>
               </div>
-              ${!acc ? `
-                <div>
-                  <label class="lbl">初始余额（可选，欠款可填负数）</label>
-                  <input id="acc-init" type="number" step="0.01" class="inp mono" placeholder="0.00" value="0" />
-                </div>
-              ` : `
+              <div>
+                <label class="lbl">${acc ? `当前余额 (${curCode}) · 修改即自动平账` : '初始余额（可选，欠款可填负数）'}</label>
+                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(curBalDraft)}" />
+                ${acc ? `<div class="xs mt4">原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。</div>` : ''}
+              </div>
+              ${acc ? `
                 <label class="row" style="font-size:13px">
                   <input id="acc-arch" type="checkbox" ${acc.archived ? 'checked' : ''} />
                   <span>归档此账户（隐藏且不计入总资产）</span>
                 </label>
-              `}
+              ` : ''}
               <div class="row mt6">
                 ${acc ? `<button type="button" class="btn danger flex1" onclick="APP.deleteAccount('${esc(acc.id)}')">删除账户</button>` : ''}
                 <button type="button" class="btn flex1" onclick="APP.saveAccount('${esc(acc ? acc.id : '')}')">保存</button>
+              </div>
+            </div>
+          `;
+        } else if (type === 'subCatEdit') {
+          const { catType, catId, origName, icon, draftName } = data;
+          const cat = (state.categories[catType] || []).find(x => x.id === catId);
+          if (!cat) return;
+          const curIcon = icon || (origName ? getSubCatIcon(catType, cat.name, origName) : cat.icon);
+          const curName = draftName !== undefined ? draftName : (origName || '');
+          title = origName ? `✏️ 编辑二级分类 · ${cat.name}` : `➕ 新增二级分类 · ${cat.name}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div>
+                <label class="lbl">二级分类名称</label>
+                <input id="subcat-name" type="text" class="inp" placeholder="例如 咖啡 / 美股股息" value="${esc(curName)}" />
+              </div>
+              <div>
+                <label class="lbl">图标（记账和流水直接显示此图标）</label>
+                <div class="cat-grid" style="max-height:200px;overflow-y:auto;padding:2px">
+                  ${EMOJI_CHOICES.map(em => `
+                    <button type="button" class="cat-chip ${em === curIcon ? 'active' : ''}" onclick="APP.pickSubCatIcon('${em}')">${em}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="row mt6">
+                ${origName ? `<button type="button" class="btn danger flex1" onclick="APP.deleteSubCat('${catType}', '${esc(catId)}', '${esc(origName)}')">删除</button>` : ''}
+                <button type="button" class="btn flex1" onclick="APP.saveSubCat('${catType}', '${esc(catId)}', '${esc(origName || '')}')">保存</button>
               </div>
             </div>
           `;
@@ -2430,7 +2605,7 @@
               </div>
               <div>
                 <label class="lbl">图标</label>
-                <div class="cat-grid">
+                <div class="cat-grid" style="max-height:180px;overflow-y:auto;padding:2px">
                   ${EMOJI_CHOICES.map(em => `
                     <button type="button" class="cat-chip ${em === curIcon ? 'active' : ''}" onclick="APP.pickCatIcon('${em}')">${em}</button>
                   `).join('')}
@@ -2615,13 +2790,14 @@
           renderModal();
         },
         toggleBaseCurrency() {
-          state.baseCurrency = state.baseCurrency === 'AUD' ? 'CNY' : 'AUD';
+          const idx = CURRENCY_CODES.indexOf(state.baseCurrency);
+          state.baseCurrency = CURRENCY_CODES[(idx + 1) % CURRENCY_CODES.length];
           saveState();
           render();
           showToast(`已切换主显示币种为 ${state.baseCurrency}`, 'ok');
         },
         setBaseCurrency(cur) {
-          state.baseCurrency = cur === 'CNY' ? 'CNY' : 'AUD';
+          state.baseCurrency = normCurrency(cur);
           saveState();
           render();
         },
@@ -2663,7 +2839,7 @@
           const toAcc = getAccountById(ui.entry.toAccountId);
           const amt = parseFloat(ui.entry.amount);
           if (fromAcc && toAcc && fromAcc.currency !== toAcc.currency && amt > 0) {
-            ui.entry.toAmount = String(round2(convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx.audToCny)));
+            ui.entry.toAmount = String(round2(convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx)));
           } else {
             ui.entry.toAmount = '';
           }
@@ -2673,10 +2849,12 @@
           const e = ui.entry;
           const acc = e.type === 'transfer' ? getAccountById(e.fromAccountId) : getAccountById(e.accountId);
           const cur = acc ? acc.currency : 'AUD';
-          const other = cur === 'AUD' ? 'CNY' : 'AUD';
+          const other = cur === state.baseCurrency ? (cur === 'AUD' ? 'CNY' : 'AUD') : state.baseCurrency;
           const n = parseFloat(val) || 0;
           const eqEl = $('entry-eq');
-          if (eqEl) eqEl.textContent = n > 0 ? `≈ ${fmtMoney(convertAmount(n, cur, other, state.fx.audToCny), other)}` : `1 AUD = ${state.fx.audToCny} CNY`;
+          if (eqEl) eqEl.textContent = n > 0
+            ? `≈ ${fmtMoney(convertAmount(n, cur, other, state.fx), other)}`
+            : `1 ${cur} ≈ ${round2(convertAmount(1, cur, other, state.fx) * 100) / 100} ${other}`;
           if (e.type === 'transfer') {
             this.recalcCrossToAmount();
             const toEl = $('entry-to-amt');
@@ -2718,7 +2896,7 @@
             if (fromAcc.id === toAcc.id) return showToast('转出和转入账户不能相同', 'err');
             const isCross = fromAcc.currency !== toAcc.currency;
             const toAmt = isCross
-              ? round2(parseFloat(e.toAmount) || convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx.audToCny))
+              ? round2(parseFloat(e.toAmount) || convertAmount(amt, fromAcc.currency, toAcc.currency, state.fx))
               : amt;
             if (!(toAmt > 0)) return showToast('请输入有效的转入实收金额', 'err');
             state.transactions.unshift({
@@ -2732,7 +2910,7 @@
               amount: amt,
               toCurrency: toAcc.currency,
               toAmount: toAmt,
-              fxRate: isCross ? state.fx.audToCny : undefined,
+              fxRate: isCross ? round2((toAmt / amt) * 10000) / 10000 : undefined,
               note: (e.note || '').trim(),
             });
           } else {
@@ -2838,38 +3016,69 @@
         },
         // Accounts
         openAccountModal(id) {
-          ui.modal = { type: 'account', data: { id } };
+          const acc = id ? getAccountById(id) : null;
+          ui.modal = { type: 'account', data: { id, icon: acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦' } };
+          renderModal();
+        },
+        pickAccountIcon(em) {
+          if (!ui.modal || ui.modal.type !== 'account') return;
+          ui.modal.data.icon = em;
+          if ($('acc-name')) ui.modal.data.draftName = $('acc-name').value;
+          if ($('acc-cur')) ui.modal.data.draftCur = $('acc-cur').value;
+          if ($('acc-grp')) ui.modal.data.draftGrp = $('acc-grp').value;
+          if ($('acc-bal')) ui.modal.data.draftBal = $('acc-bal').value;
           renderModal();
         },
         saveAccount(id) {
           const name = ($('acc-name').value || '').trim();
           if (!name) return showToast('请输入账户名称', 'err');
-          const cur = $('acc-cur').value === 'CNY' ? 'CNY' : 'AUD';
+          const cur = normCurrency($('acc-cur').value);
           const grp = $('acc-grp').value;
+          const icon = (ui.modal && ui.modal.data && ui.modal.data.icon) || defaultAccountIcon(grp);
+          const targetBalRaw = $('acc-bal') ? parseFloat($('acc-bal').value) : NaN;
+          let adjustMsg = '';
+
           if (id) {
             const acc = getAccountById(id);
             if (!acc) return;
             const prevCur = acc.currency;
+            const curBal = computeAccountBalances()[acc.id] || 0;
             acc.name = name;
             acc.currency = cur;
             acc.group = grp;
+            acc.icon = icon;
             acc.archived = !!($('acc-arch') && $('acc-arch').checked);
             if (prevCur !== cur) {
-              // Keep transaction currencies aligned for single-account entries
               state.transactions.forEach(t => {
                 if (t.accountId === acc.id) t.currency = cur;
                 if (t.fromAccountId === acc.id) t.currency = cur;
                 if (t.toAccountId === acc.id) t.toCurrency = cur;
               });
             }
+            if (!Number.isNaN(targetBalRaw)) {
+              const delta = round2(round2(targetBalRaw) - curBal);
+              if (delta !== 0) {
+                state.transactions.unshift({
+                  id: uid('tx'),
+                  type: 'adjust',
+                  date: nowDateTimeStr(),
+                  cat1: '', cat2: '',
+                  accountId: acc.id,
+                  currency: acc.currency,
+                  amount: delta,
+                  note: '余额调整',
+                });
+                adjustMsg = `，已平账 ${fmtMoney(delta, acc.currency, { plus: true })}`;
+              }
+            }
           } else {
             const newAcc = {
               id: uid('acc'),
-              name, currency: cur, group: grp,
+              name, currency: cur, group: grp, icon,
               archived: false, order: state.accounts.length,
             };
             state.accounts.push(newAcc);
-            const initBal = round2(parseFloat($('acc-init').value) || 0);
+            const initBal = Number.isNaN(targetBalRaw) ? 0 : round2(targetBalRaw);
             if (initBal !== 0) {
               state.transactions.unshift({
                 id: uid('tx'),
@@ -2886,7 +3095,7 @@
           ui.modal = null;
           saveState();
           render();
-          showToast('已保存账户', 'ok');
+          showToast('已保存账户' + adjustMsg, 'ok');
         },
         deleteAccount(id) {
           const used = state.transactions.some(t => t.accountId === id || t.fromAccountId === id || t.toAccountId === id);
@@ -2938,12 +3147,19 @@
         },
         // FX
         saveManualFx() {
-          const v = Number($('fx-rate-inp').value);
-          if (!(v > 0.1 && v < 100)) return showToast('请输入合理的汇率 (例如 4.69)', 'err');
-          state.fx = { audToCny: Math.round(v * 10000) / 10000, updatedAt: dateOnly(nowDateTimeStr()), source: 'manual' };
+          const cny = Number($('fx-rate-cny').value);
+          const usd = Number($('fx-rate-usd').value);
+          if (!(cny > 0.1 && cny < 100)) return showToast('请输入合理的 CNY 汇率 (例如 4.69)', 'err');
+          if (!(usd > 0.05 && usd < 10)) return showToast('请输入合理的 USD 汇率 (例如 0.65)', 'err');
+          state.fx = {
+            audToCny: Math.round(cny * 10000) / 10000,
+            audToUsd: Math.round(usd * 10000) / 10000,
+            updatedAt: dateOnly(nowDateTimeStr()),
+            source: 'manual',
+          };
           saveState();
           render();
-          showToast(`汇率已更新：1 AUD = ${state.fx.audToCny} CNY`, 'ok');
+          showToast(`汇率已更新：¥${state.fx.audToCny} / US$${state.fx.audToUsd}`, 'ok');
         },
         async fetchLiveFx() {
           try {
@@ -2951,16 +3167,18 @@
             const res = await fetch('https://open.er-api.com/v6/latest/AUD');
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
-            const r = data && data.rates && Number(data.rates.CNY);
-            if (!(r > 0)) throw new Error('未返回 CNY 汇率');
+            const rCny = data && data.rates && Number(data.rates.CNY);
+            const rUsd = data && data.rates && Number(data.rates.USD);
+            if (!(rCny > 0)) throw new Error('未返回 CNY 汇率');
             state.fx = {
-              audToCny: Math.round(r * 10000) / 10000,
+              audToCny: Math.round(rCny * 10000) / 10000,
+              audToUsd: rUsd > 0 ? Math.round(rUsd * 10000) / 10000 : state.fx.audToUsd,
               updatedAt: dateOnly(nowDateTimeStr()),
               source: 'live',
             };
             saveState();
             render();
-            showToast(`✅ 实时汇率：1 AUD = ${state.fx.audToCny} CNY`, 'ok');
+            showToast(`✅ 实时汇率：¥${state.fx.audToCny} / US$${state.fx.audToUsd}`, 'ok');
           } catch (e) {
             showToast('获取实时汇率失败，请手动输入', 'err');
           }
@@ -2968,8 +3186,9 @@
         calcFx(from, val) {
           const n = parseFloat(val);
           if (Number.isNaN(n)) return;
-          if (from === 'AUD') $('calc-cny').value = round2(n * state.fx.audToCny);
-          else $('calc-aud').value = round2(n / state.fx.audToCny);
+          if (from !== 'AUD' && $('calc-aud')) $('calc-aud').value = round2(convertAmount(n, from, 'AUD', state.fx));
+          if (from !== 'CNY' && $('calc-cny')) $('calc-cny').value = round2(convertAmount(n, from, 'CNY', state.fx));
+          if (from !== 'USD' && $('calc-usd')) $('calc-usd').value = round2(convertAmount(n, from, 'USD', state.fx));
         },
         // Reports
         setReportGran(g) {
@@ -3022,7 +3241,7 @@
         saveCat(catType, id) {
           const name = ($('cat-name').value || '').trim();
           if (!name) return showToast('请输入分类名称', 'err');
-          const subs = ($('cat-subs').value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean);
+          const subs = Array.from(new Set(($('cat-subs').value || '').split(/[,，]/).map(s => s.trim()).filter(Boolean)));
           const list = state.categories[catType];
           const icon = (ui.modal && ui.modal.data && ui.modal.data.icon) || '📦';
           if (id) {
@@ -3031,7 +3250,8 @@
             const oldName = cat.name;
             cat.name = name;
             cat.icon = icon;
-            cat.children = Array.from(new Set(subs));
+            cat.children = subs;
+            cat.childIcons = buildChildIconsMap(subs, cat.childIcons);
             if (oldName !== name) {
               state.transactions.forEach(t => { if (t.type === catType && t.cat1 === oldName) t.cat1 = name; });
             }
@@ -3041,7 +3261,8 @@
               id: uid(catType === 'income' ? 'ci' : 'ce'),
               name, icon,
               color: CHART_COLORS[list.length % CHART_COLORS.length],
-              children: Array.from(new Set(subs)),
+              children: subs,
+              childIcons: buildChildIconsMap(subs),
             });
           }
           ui.modal = null;
@@ -3067,23 +3288,55 @@
           saveState();
           render();
         },
-        promptAddSubCat(catType, catId) {
-          const name = window.prompt('输入新的二级分类名称：');
-          if (!name || !name.trim()) return;
+        openSubCatEditModal(catType, catId, origName) {
           const cat = (state.categories[catType] || []).find(c => c.id === catId);
           if (!cat) return;
-          const clean = name.trim();
-          if (!cat.children.includes(clean)) cat.children.push(clean);
+          const icon = origName ? getSubCatIcon(catType, cat.name, origName) : cat.icon;
+          ui.modal = { type: 'subCatEdit', data: { catType, catId, origName, icon } };
+          renderModal();
+        },
+        pickSubCatIcon(em) {
+          if (!ui.modal || ui.modal.type !== 'subCatEdit') return;
+          ui.modal.data.icon = em;
+          if ($('subcat-name')) ui.modal.data.draftName = $('subcat-name').value;
+          renderModal();
+        },
+        saveSubCat(catType, catId, origName) {
+          const cat = (state.categories[catType] || []).find(c => c.id === catId);
+          if (!cat) return;
+          const clean = ($('subcat-name').value || '').trim();
+          if (!clean) return showToast('请输入二级分类名称', 'err');
+          const icon = (ui.modal && ui.modal.data && ui.modal.data.icon) || cat.icon;
+          if (!cat.childIcons) cat.childIcons = {};
+          if (origName) {
+            const idx = cat.children.indexOf(origName);
+            if (origName !== clean && cat.children.includes(clean)) return showToast('该二级分类已存在', 'err');
+            if (idx >= 0) cat.children[idx] = clean;
+            else cat.children.push(clean);
+            if (origName !== clean) {
+              delete cat.childIcons[origName];
+              state.transactions.forEach(t => {
+                if (t.type === catType && t.cat1 === cat.name && t.cat2 === origName) t.cat2 = clean;
+              });
+            }
+          } else {
+            if (!cat.children.includes(clean)) cat.children.push(clean);
+          }
+          cat.childIcons[clean] = icon;
+          ui.modal = null;
           saveState();
           render();
-          showToast(`已添加「${clean}」`, 'ok');
+          showToast(`已保存「${icon} ${clean}」`, 'ok');
         },
         deleteSubCat(catType, catId, subName) {
           const cat = (state.categories[catType] || []).find(c => c.id === catId);
           if (!cat) return;
           cat.children = cat.children.filter(s => s !== subName);
+          if (cat.childIcons) delete cat.childIcons[subName];
+          ui.modal = null;
           saveState();
           render();
+          showToast('已删除二级分类', 'ok');
         },
         // Sync Actions
         gistPush() {
@@ -3110,7 +3363,7 @@
           try {
             showToast('正在解析随手记 Excel...');
             const buf = await file.arrayBuffer();
-            ui.importPreview = await parseSuishoujiXlsx(buf, state.fx.audToCny);
+            ui.importPreview = await parseSuishoujiXlsx(buf, state.fx);
             ui.modal = { type: 'importPreview', data: {} };
             renderModal();
           } catch (e) {

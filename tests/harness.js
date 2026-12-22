@@ -11,7 +11,7 @@ const HTML_PATH = path.join(__dirname, '..', 'index.html');
 const EXPOSE = [
   'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'GIST_FILENAME',
   'DEFAULT_CATEGORIES', 'DEFAULT_ACCOUNTS',
-  'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod',
+  'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
   'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth',
   'buildDefaultState', 'normalizeState', 'loadState', 'saveState',
   'computeAccountBalances', 'computeNetWorth', 'filterTransactionsForPeriod',

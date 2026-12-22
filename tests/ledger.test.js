@@ -304,3 +304,87 @@ test('9. Full JSON export/import preserves transactions, accounts, custom catego
     app.close();
   }
 });
+
+test('10. USD currency support across accounts, FX conversion, net worth, and cross-currency transfers', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    T.state.fx.audToCny = 5.0;
+    T.state.fx.audToUsd = 0.5; // clean math: 1 AUD = 0.5 USD -> 1 USD = 2 AUD = 10 CNY
+
+    // Create a USD investment account with custom icon & initial balance
+    APP.openAccountModal(null);
+    $('acc-name').value = 'IBKR 美股';
+    $('acc-cur').value = 'USD';
+    $('acc-grp').value = 'invest';
+    $('acc-bal').value = '1000';
+    APP.pickAccountIcon('📈');
+    APP.saveAccount('');
+
+    const usdAcc = T.state.accounts.find(a => a.name === 'IBKR 美股');
+    assert.ok(usdAcc);
+    assert.equal(usdAcc.currency, 'USD');
+    assert.equal(usdAcc.icon, '📈');
+
+    const nw = T.computeNetWorth('AUD');
+    assert.equal(nw.usdTotal, 1000);
+    assert.equal(nw.netWorth, 2000); // 1000 USD * 2 = 2000 AUD
+
+    assert.equal(T.round2(T.convertAmount(100, 'USD', 'CNY', T.state.fx)), 1000);
+    assert.equal(T.round2(T.convertAmount(1000, 'CNY', 'USD', T.state.fx)), 100);
+  } finally {
+    app.close();
+  }
+});
+
+test('11. Editing an existing account balance automatically generates a balance adjustment (平账)', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $, document } = app;
+    const acc = T.state.accounts[0];
+    // Render accounts tab: rows should be clickable and have NO 平账 / 明细 buttons
+    APP.setTab('accounts');
+    const accTabText = document.getElementById('app').textContent;
+    assert.ok(!accTabText.includes('⚖️ 平账'));
+    assert.ok(!accTabText.includes('📋 明细'));
+
+    // Edit account icon + balance
+    APP.openAccountModal(acc.id);
+    APP.pickAccountIcon('💎');
+    $('acc-bal').value = '888.88';
+    APP.saveAccount(acc.id);
+
+    assert.equal(T.state.accounts.find(a => a.id === acc.id).icon, '💎');
+    assert.equal(T.computeAccountBalances()[acc.id], 888.88);
+    assert.equal(T.state.transactions[0].type, 'adjust');
+  } finally {
+    app.close();
+  }
+});
+
+test('12. Subcategory icons can be customized and are displayed in entry modal and transaction rows', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $, document } = app;
+    const food = T.state.categories.expense.find(c => c.name === '食品酒水');
+    assert.equal(T.getSubCatIcon('expense', '食品酒水', '买菜做饭'), '🥬');
+
+    // Edit subcategory icon & add a new subcategory with custom icon
+    APP.openSubCatEditModal('expense', food.id, '买菜做饭');
+    APP.pickSubCatIcon('🥗');
+    APP.saveSubCat('expense', food.id, '买菜做饭');
+    assert.equal(T.getSubCatIcon('expense', '食品酒水', '买菜做饭'), '🥗');
+
+    // Record a transaction and verify transaction row displays subcategory icon (🥗) instead of parent icon (🍽️)
+    APP.openEntryModal('expense');
+    APP.selectEntryCat1('食品酒水');
+    APP.selectEntryCat2('买菜做饭');
+    APP.onEntryAmountInput('35');
+    APP.submitEntry(false);
+
+    const rowIcon = document.querySelector('.tx-item .tx-ico').textContent.trim();
+    assert.equal(rowIcon, '🥗');
+  } finally {
+    app.close();
+  }
+});
