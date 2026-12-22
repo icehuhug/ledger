@@ -140,14 +140,14 @@
       box-shadow: 0 6px 20px rgba(47, 99, 70, 0.22);
     }
     .hero .muted-hero { color: rgba(255, 255, 255, 0.78); font-size: 12px; }
-    .hero-big { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; line-height: 1.2; }
+    .hero-big { font-size: clamp(22px, 6.8vw, 28px); font-weight: 800; letter-spacing: -0.5px; line-height: 1.2; word-break: break-word; }
     .hero-grid {
-      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px; margin-top: 12px; padding-top: 12px;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px; margin-top: 12px; padding-top: 12px;
       border-top: 1px solid rgba(255, 255, 255, 0.16);
     }
     .hero-stat-lbl { font-size: 11px; color: rgba(255, 255, 255, 0.76); }
-    .hero-stat-val { font-size: 15px; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hero-stat-val { font-size: clamp(13.5px, 3.9vw, 16px); font-weight: 800; margin-top: 2px; word-break: break-word; }
 
     .row { display: flex; align-items: center; gap: 8px; }
     .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -177,6 +177,7 @@
       border: 1px solid var(--primary); background: var(--primary); color: #fff;
       padding: 8px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
       display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      white-space: nowrap; flex-shrink: 0;
       transition: opacity 0.12s, background 0.12s;
     }
     .btn:active { opacity: 0.85; }
@@ -327,13 +328,23 @@
     }
     .acc-item:last-child { border-bottom: none; }
     .acc-item:hover, .acc-item:active { background: #faf9f5; }
-    .acc-ico {
-      width: 38px; height: 38px; border-radius: 12px; flex-shrink: 0;
-      display: flex; align-items: center; justify-content: center; font-size: 19px;
-      background: #f5f3ec; border: 1px solid #ebe8de;
-    }
     .acc-name { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-    .acc-bal { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+    .acc-bal { font-size: clamp(14px, 3.8vw, 15.5px); font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+    .cur-strip {
+      display: flex; flex-direction: column;
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden; margin-bottom: 12px; box-shadow: var(--shadow);
+    }
+    .cur-strip-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 13px; border-bottom: 1px solid #f1efe9;
+    }
+    .cur-strip-row:last-child { border-bottom: none; }
+    @media (min-width: 560px) {
+      .cur-strip { flex-direction: row; }
+      .cur-strip-row { flex: 1; flex-direction: column; align-items: flex-start; border-bottom: none; border-right: 1px solid #f1efe9; }
+      .cur-strip-row:last-child { border-right: none; }
+    }
 
     /* Charts */
     .chart-wrap { width: 100%; overflow-x: auto; }
@@ -362,10 +373,11 @@
     /* KPI Strip */
     .kpi-card {
       background: #faf9f5; border: 1px solid var(--border);
-      border-radius: 12px; padding: 10px 11px;
+      border-radius: 12px; padding: 10px 11px; min-width: 0; overflow: hidden;
     }
     .kpi-lbl { font-size: 11.5px; color: var(--muted); }
-    .kpi-val { font-size: 16px; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi-val { font-size: clamp(13.5px, 3.9vw, 16px); font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; word-break: break-word; }
+    .kpi-val.big { font-size: clamp(19px, 5.5vw, 23px); }
 
     /* Modal */
     .modal-bg {
@@ -1624,7 +1636,10 @@
               </button>
             </div>
             <div class="mt10">
-              <div class="muted-hero">本月支出 (${base} 折算)</div>
+              <div class="row-between">
+                <div class="muted-hero">本月支出 (${base} 折算)</div>
+                <div class="muted-hero mono">共 ${mSum.expCount + mSum.incCount} 笔</div>
+              </div>
               <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
               ${expBreakParts.length > 1 ? `
                 <div class="muted-hero mt4 mono">原币明细：${esc(expBreakParts.join(' · '))}</div>
@@ -1638,10 +1653,6 @@
               <div>
                 <div class="hero-stat-lbl">本月结余</div>
                 <div class="hero-stat-val mono">${esc(fmtMoney(mSum.net, base, { plus: true }))}</div>
-              </div>
-              <div>
-                <div class="hero-stat-lbl">记账笔数</div>
-                <div class="hero-stat-val mono">${mSum.expCount + mSum.incCount} 笔</div>
               </div>
             </div>
           </div>
@@ -1825,6 +1836,7 @@
               </button>
             </div>
             <div class="hero-big mono mt4">${esc(fmtMoney(nw.netWorth, base))}</div>
+            <div class="muted-hero mt4 mono">参考汇率：1 AUD = ¥${fx.audToCny} / US$${fx.audToUsd}</div>
             <div class="hero-grid">
               <div>
                 <div class="hero-stat-lbl">总资产</div>
@@ -1834,26 +1846,22 @@
                 <div class="hero-stat-lbl">总负债</div>
                 <div class="hero-stat-val mono">${esc(fmtMoney(nw.totalLiabilities, base))}</div>
               </div>
-              <div>
-                <div class="hero-stat-lbl">参考汇率</div>
-                <div class="hero-stat-val mono" style="font-size:12.5px">¥${fx.audToCny} / $${fx.audToUsd}</div>
-              </div>
             </div>
           </div>
 
-          <!-- 3-Currency Breakdown -->
-          <div class="grid3 mb10">
-            <div class="card" style="margin:0;padding:10px">
-              <span class="pill aud">AUD</span>
-              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.audTotal, 'AUD'))}</div>
+          <!-- 3-Currency Breakdown (Responsive: 3 crisp rows on mobile, 3 cols on desktop) -->
+          <div class="cur-strip">
+            <div class="cur-strip-row">
+              <span class="row" style="gap:6px"><span class="pill aud">AUD</span><span class="sm">澳元资产</span></span>
+              <span class="b mono" style="font-size:15px">${esc(fmtMoney(nw.audTotal, 'AUD'))}</span>
             </div>
-            <div class="card" style="margin:0;padding:10px">
-              <span class="pill cny">CNY</span>
-              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.cnyTotal, 'CNY'))}</div>
+            <div class="cur-strip-row">
+              <span class="row" style="gap:6px"><span class="pill cny">CNY</span><span class="sm">人民币资产</span></span>
+              <span class="b mono" style="font-size:15px">${esc(fmtMoney(nw.cnyTotal, 'CNY'))}</span>
             </div>
-            <div class="card" style="margin:0;padding:10px">
-              <span class="pill usd">USD</span>
-              <div class="b mono mt6" style="font-size:14.5px;word-break:break-all">${esc(fmtMoney(nw.usdTotal, 'USD'))}</div>
+            <div class="cur-strip-row">
+              <span class="row" style="gap:6px"><span class="pill usd">USD</span><span class="sm">美元资产</span></span>
+              <span class="b mono" style="font-size:15px">${esc(fmtMoney(nw.usdTotal, 'USD'))}</span>
             </div>
           </div>
 
@@ -1879,10 +1887,8 @@
               ${g.list.map(acc => {
                 const b = nw.balances[acc.id] || 0;
                 const conv = convertAmount(b, acc.currency, base, fx);
-                const ico = acc.icon || defaultAccountIcon(acc.group);
                 return `
                   <div class="acc-item" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">
-                    <div class="acc-ico">${esc(ico)}</div>
                     <div class="flex1">
                       <div class="acc-name">
                         <span>${esc(acc.name)}</span>
@@ -1997,11 +2003,14 @@
                 </div>
               </div>
             ` : `
-              <div class="grid3">
-                <div class="kpi-card">
-                  <div class="kpi-lbl">${r.mode === 'income' ? '总收入' : '总支出'}</div>
-                  <div class="kpi-val ${r.mode === 'income' ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(r.mode === 'income' ? curSum.income : curSum.expense, targetCur))}</div>
-                </div>
+              <div class="kpi-card mb8">
+                <div class="kpi-lbl">${r.mode === 'income' ? '总收入' : '总支出'} (${targetCur})</div>
+                <div class="kpi-val big ${r.mode === 'income' ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(r.mode === 'income' ? curSum.income : curSum.expense, targetCur))}</div>
+                ${(r.currency === 'ALL' && origParts.length) ? `
+                  <div class="xs mt4 mono">原币拆解：${esc(origParts.join(' · '))}</div>
+                ` : ''}
+              </div>
+              <div class="grid2">
                 <div class="kpi-card">
                   <div class="kpi-lbl">笔数</div>
                   <div class="kpi-val">${r.mode === 'income' ? curSum.incCount : curSum.expCount} 笔</div>
@@ -2014,9 +2023,6 @@
                   })()}</div>
                 </div>
               </div>
-              ${(r.currency === 'ALL' && origParts.length) ? `
-                <div class="sm mt8 mono">原币拆解：${esc(origParts.join(' · '))}</div>
-              ` : ''}
             `}
           </div>
 
@@ -2237,18 +2243,20 @@
             </div>
 
             ${e.type === 'transfer' ? `
-              <div class="row mb8">
-                <div class="flex1">
-                  <label class="lbl">转出账户</label>
+              <div class="col mb8" style="gap:8px">
+                <div>
+                  <div class="row-between mb4">
+                    <label class="lbl" style="margin:0">转出账户</label>
+                    <button type="button" class="btn xs ghost" onclick="APP.swapTransferAccounts()">⇄ 互换账户</button>
+                  </div>
                   <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
                   </select>
                 </div>
-                <button type="button" class="icon-btn" style="margin-top:18px" title="互换账户" onclick="APP.swapTransferAccounts()">⇄</button>
-                <div class="flex1">
+                <div>
                   <label class="lbl">转入账户</label>
                   <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
                   </select>
                 </div>
               </div>
@@ -2259,7 +2267,7 @@
                   <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
                 </div>
                 <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
-                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.icon || defaultAccountIcon(a.group))} ${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
                 </select>
               </div>
             `}
@@ -2396,18 +2404,18 @@
             </div>
             <div class="card" style="margin-bottom:0">
               <div class="b mb8">🧮 三币种实时换算器</div>
-              <div class="grid3">
-                <div>
-                  <label class="lbl">AUD</label>
-                  <input id="calc-aud" type="number" step="0.01" class="inp sm mono" value="100" oninput="APP.calcFx('AUD', this.value)" />
+              <div class="col" style="gap:8px">
+                <div class="row">
+                  <span class="pill aud" style="min-width:52px;justify-content:center">AUD</span>
+                  <input id="calc-aud" type="number" step="0.01" class="inp sm flex1 mono" value="100" oninput="APP.calcFx('AUD', this.value)" />
                 </div>
-                <div>
-                  <label class="lbl">CNY</label>
-                  <input id="calc-cny" type="number" step="0.01" class="inp sm mono" value="${round2(100 * state.fx.audToCny)}" oninput="APP.calcFx('CNY', this.value)" />
+                <div class="row">
+                  <span class="pill cny" style="min-width:52px;justify-content:center">CNY</span>
+                  <input id="calc-cny" type="number" step="0.01" class="inp sm flex1 mono" value="${round2(100 * state.fx.audToCny)}" oninput="APP.calcFx('CNY', this.value)" />
                 </div>
-                <div>
-                  <label class="lbl">USD</label>
-                  <input id="calc-usd" type="number" step="0.01" class="inp sm mono" value="${round2(100 * state.fx.audToUsd)}" oninput="APP.calcFx('USD', this.value)" />
+                <div class="row">
+                  <span class="pill usd" style="min-width:52px;justify-content:center">USD</span>
+                  <input id="calc-usd" type="number" step="0.01" class="inp sm flex1 mono" value="${round2(100 * state.fx.audToUsd)}" oninput="APP.calcFx('USD', this.value)" />
                 </div>
               </div>
             </div>
@@ -2490,25 +2498,15 @@
         } else if (type === 'account') {
           const acc = data && data.id ? getAccountById(data.id) : null;
           const curBal = acc ? (computeAccountBalances()[acc.id] || 0) : 0;
-          const curIcon = (data && data.icon) || (acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦');
-          const curName = (data && data.draftName !== undefined) ? data.draftName : (acc ? acc.name : '');
-          const curCode = (data && data.draftCur) || (acc ? acc.currency : 'AUD');
-          const curGrp = (data && data.draftGrp) || (acc ? acc.group : 'bank');
-          const curBalDraft = (data && data.draftBal !== undefined) ? data.draftBal : (acc ? curBal : 0);
+          const curName = acc ? acc.name : '';
+          const curCode = acc ? acc.currency : 'AUD';
+          const curGrp = acc ? acc.group : 'bank';
           title = acc ? '✏️ 编辑账户' : '➕ 新增账户';
           body = `
             <div class="col" style="gap:10px">
               <div>
                 <label class="lbl">账户名称</label>
                 <input id="acc-name" type="text" class="inp" placeholder="例如 CommBank / 美股券商 / 招行卡" value="${esc(curName)}" />
-              </div>
-              <div>
-                <label class="lbl">账户图标</label>
-                <div class="cat-grid">
-                  ${ACCOUNT_ICONS.map(em => `
-                    <button type="button" class="cat-chip ${em === curIcon ? 'active' : ''}" onclick="APP.pickAccountIcon('${em}')">${em}</button>
-                  `).join('')}
-                </div>
               </div>
               <div class="grid2">
                 <div>
@@ -2528,7 +2526,7 @@
               </div>
               <div>
                 <label class="lbl">${acc ? `当前余额 (${curCode}) · 修改即自动平账` : '初始余额（可选，欠款可填负数）'}</label>
-                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(curBalDraft)}" />
+                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(acc ? curBal : 0)}" />
                 ${acc ? `<div class="xs mt4">原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。</div>` : ''}
               </div>
               ${acc ? `

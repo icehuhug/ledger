@@ -312,19 +312,17 @@ test('10. USD currency support across accounts, FX conversion, net worth, and cr
     T.state.fx.audToCny = 5.0;
     T.state.fx.audToUsd = 0.5; // clean math: 1 AUD = 0.5 USD -> 1 USD = 2 AUD = 10 CNY
 
-    // Create a USD investment account with custom icon & initial balance
+    // Create a USD investment account with initial balance
     APP.openAccountModal(null);
     $('acc-name').value = 'IBKR 美股';
     $('acc-cur').value = 'USD';
     $('acc-grp').value = 'invest';
     $('acc-bal').value = '1000';
-    APP.pickAccountIcon('📈');
     APP.saveAccount('');
 
     const usdAcc = T.state.accounts.find(a => a.name === 'IBKR 美股');
     assert.ok(usdAcc);
     assert.equal(usdAcc.currency, 'USD');
-    assert.equal(usdAcc.icon, '📈');
 
     const nw = T.computeNetWorth('AUD');
     assert.equal(nw.usdTotal, 1000);
@@ -342,19 +340,18 @@ test('11. Editing an existing account balance automatically generates a balance 
   try {
     const { T, APP, $, document } = app;
     const acc = T.state.accounts[0];
-    // Render accounts tab: rows should be clickable and have NO 平账 / 明细 buttons
+    // Render accounts tab: rows should be clickable, have NO per-account icon badge, and have NO 平账 / 明细 buttons
     APP.setTab('accounts');
     const accTabText = document.getElementById('app').textContent;
     assert.ok(!accTabText.includes('⚖️ 平账'));
     assert.ok(!accTabText.includes('📋 明细'));
+    assert.equal(document.querySelector('.acc-ico'), null);
 
-    // Edit account icon + balance
+    // Edit account balance -> automatically generates adjust transaction
     APP.openAccountModal(acc.id);
-    APP.pickAccountIcon('💎');
     $('acc-bal').value = '888.88';
     APP.saveAccount(acc.id);
 
-    assert.equal(T.state.accounts.find(a => a.id === acc.id).icon, '💎');
     assert.equal(T.computeAccountBalances()[acc.id], 888.88);
     assert.equal(T.state.transactions[0].type, 'adjust');
   } finally {
