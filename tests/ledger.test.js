@@ -591,3 +591,71 @@ test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> 
     app.close();
   }
 });
+
+test('16. Property investment: equity, mortgage principal (non-expense), historical migration, and include-property toggle', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const cnyBank = T.state.accounts.find(a => a.currency === 'CNY');
+    T.state.baseCurrency = 'CNY';
+
+    // Historical bank seed + 2 historical mortgage expenses + 1 unrelated note under 房贷
+    T.state.transactions = [
+      { id: 'c0', type: 'adjust',  date: '2025-10-01 00:00:00', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '' },
+      { id: 'm1', type: 'expense', date: '2026-01-02 10:00:00', cat1: '居家生活', cat2: '房贷', accountId: cnyBank.id, currency: 'CNY', amount: 5000, note: '' },
+      { id: 'm2', type: 'expense', date: '2026-02-02 10:00:00', cat1: '居家生活', cat2: '房贷', accountId: cnyBank.id, currency: 'CNY', amount: 200, note: 'Natti翻译' },
+      { id: 'r1', type: 'income',  date: '2026-09-27 10:00:00', cat1: '职业收入', cat2: '经营所得', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '房租' },
+    ];
+    const bankBalBefore = T.computeAccountBalances()[cnyBank.id]; // 20000 - 5200 + 20000 = 34800
+    assert.equal(bankBalBefore, 34800);
+
+    // Create property account: value 3,000,000 CNY, remaining mortgage 800,000 CNY, purchase 2,800,000
+    APP.openInvestAccountModal();
+    $('acc-name').value = '国内房产';
+    $('acc-cur').value = 'CNY';
+    $('acc-grp').value = 'invest';
+    $('acc-invest-mode').value = 'property';
+    APP.onAccountGroupChange('invest');
+    $('acc-prop-val').value = '3000000';
+    $('acc-prop-mort').value = '800000';
+    $('acc-prop-cost').value = '2800000';
+    APP.saveAccount('');
+    const prop = T.state.accounts.find(a => a.name === '国内房产');
+    assert.equal(prop.investMode, 'property');
+
+    // Net worth with property: 34800 + (3000000 - 800000) = 2,234,800; without property: 34,800
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2234800);
+    APP.toggleIncludeProperty();
+    assert.equal(T.computeNetWorth('CNY').netWorth, 34800);
+    APP.toggleIncludeProperty();
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2234800);
+
+    // Pay mortgage: 4000 principal (NOT expense) + 1000 interest (expense) from cnyBank
+    APP.openMortgagePayModal(prop.id);
+    $('mpay-from').value = cnyBank.id;
+    $('mpay-prin').value = '4000';
+    $('mpay-int').value = '1000';
+    APP.executeMortgagePay(prop.id);
+
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 29800); // 34800 - 5000
+    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).mortgage, 796000); // 800000 - 4000
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2233800); // Only decreased by 1000 interest!
+
+    // Migrate historical mortgage expense m1 (NOT m2 Natti翻译 which is auto-unchecked!)
+    APP.openMigrateMortgageModal(prop.id);
+    APP.executeMigrateMortgage(prop.id);
+
+    // Bank balance unchanged (29800), remaining mortgage unchanged (796000), m1 converted to transfer!
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 29800);
+    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).mortgage, 796000);
+    assert.equal(T.state.transactions.find(t => t.id === 'm1').type, 'transfer');
+    assert.equal(T.state.transactions.find(t => t.id === 'm2').type, 'expense');
+
+    // Render Investments & Accounts tabs cleanly
+    APP.setTab('investments');
+    APP.setTab('accounts');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});

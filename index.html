@@ -749,6 +749,7 @@
         return {
           version: 1,
           baseCurrency: 'AUD',
+          includePropertyInTotals: true,
           fx: {
             audToCny: 4.69,
             audToUsd: 0.65,
@@ -767,6 +768,7 @@
         const s = {
           version: 1,
           baseCurrency: normCurrency(raw.baseCurrency),
+          includePropertyInTotals: raw.includePropertyInTotals !== false,
           fx: {
             audToCny: Number(raw.fx && raw.fx.audToCny) > 0 ? Math.round(Number(raw.fx.audToCny) * 10000) / 10000 : 4.69,
             audToUsd: Number(raw.fx && raw.fx.audToUsd) > 0 ? Math.round(Number(raw.fx.audToUsd) * 10000) / 10000 : 0.65,
@@ -788,6 +790,7 @@
                       priceUpdatedAt: h.priceUpdatedAt ? String(h.priceUpdatedAt) : '',
                     })).filter(h => h.symbol)
                   : [];
+                const investMode = ['holdings', 'property'].includes(a.investMode) ? a.investMode : 'manual';
                 return {
                   id: String(a.id || uid('acc')),
                   name: String(a.name || '未命名账户').trim(),
@@ -796,9 +799,12 @@
                   icon: (a.icon && String(a.icon).trim()) || defaultAccountIcon(grp),
                   archived: !!a.archived,
                   order: typeof a.order === 'number' ? a.order : idx,
-                  investMode: a.investMode === 'holdings' ? 'holdings' : 'manual',
+                  investMode,
                   valuationDelta: round2(a.valuationDelta || 0),
                   valuationUpdatedAt: a.valuationUpdatedAt ? String(a.valuationUpdatedAt) : '',
+                  propertyValue: Math.max(0, round2(a.propertyValue || 0)),
+                  purchasePrice: Math.max(0, round2(a.purchasePrice || 0)),
+                  mortgageBase: Math.max(0, round2(a.mortgageBase || 0)),
                   holdings,
                 };
               })
@@ -930,11 +936,51 @@
         return round2(sum);
       }
 
+      function getPropertyStats(acc, balances) {
+        const book = (balances && balances[acc.id]) || 0;
+        const propertyValue = Math.max(0, round2(acc.propertyValue || 0));
+        const purchasePrice = Math.max(0, round2(acc.purchasePrice || 0));
+        const mortgage = Math.max(0, round2((acc.mortgageBase || 0) - book));
+        const equity = round2(propertyValue - mortgage);
+        const appreciation = purchasePrice > 0 ? round2(propertyValue - purchasePrice) : 0;
+        const appreciationPct = purchasePrice > 0 ? round2((appreciation / purchasePrice) * 100) : 0;
+
+        // Estimate trailing 12-month rental cashflow in same currency (income with 房租 in note, expense with 物业费)
+        const latestDate = state.transactions.length ? state.transactions.reduce((m, t) => (t.date > m ? t.date : m), '') : nowDateTimeStr();
+        const cutoffYear = (Number(latestDate.slice(0, 4)) || new Date().getFullYear()) - 1;
+        const cutoff = `${cutoffYear}${latestDate.slice(4, 10)}`;
+        let rent12m = 0, fee12m = 0;
+        for (const t of state.transactions) {
+          if (t.currency !== acc.currency || dateOnly(t.date) < cutoff) continue;
+          if (t.type === 'income' && /房租|租金|rent/i.test(`${t.cat2} ${t.note}`)) rent12m += Number(t.amount) || 0;
+          if (t.type === 'expense' && t.cat2 === '物业费') fee12m += Number(t.amount) || 0;
+        }
+        const netRent12m = round2(rent12m - fee12m);
+        const grossYield = propertyValue > 0 && rent12m > 0 ? round2((rent12m / propertyValue) * 100) : 0;
+        const netYield = propertyValue > 0 && netRent12m > 0 ? round2((netRent12m / propertyValue) * 100) : 0;
+        return {
+          propertyValue, purchasePrice, mortgage, equity,
+          appreciation, appreciationPct,
+          rent12m: round2(rent12m), fee12m: round2(fee12m), netRent12m, grossYield, netYield,
+        };
+      }
+
+      function getHistoricalMortgageExpenses(currency) {
+        return state.transactions.filter(t =>
+          t.type === 'expense' &&
+          (!currency || t.currency === currency) &&
+          (t.cat2 === '房贷' || /房贷/.test(t.note || ''))
+        ).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      }
+
       function getAccountDisplayValue(acc, balances) {
         const book = (balances && balances[acc.id]) || 0;
         if (acc.group !== 'invest') return book;
         if (acc.investMode === 'holdings') {
           return round2(book + getAccountHoldingsStats(acc).marketValue);
+        }
+        if (acc.investMode === 'property') {
+          return getPropertyStats(acc, balances).equity;
         }
         return round2(book + (Number(acc.valuationDelta) || 0));
       }
@@ -942,16 +988,33 @@
       function computeInvestmentPortfolio(baseCur = state.baseCurrency) {
         const balances = computeAccountBalances();
         const fx = state.fx;
+        const incProp = state.includePropertyInTotals !== false;
         const investAccs = state.accounts
           .filter(a => a.group === 'invest' && !a.archived)
           .sort((a, b) => (a.order || 0) - (b.order || 0));
 
         let totalValue = 0, totalCost = 0, totalPL = 0;
+        let hasProperty = false;
         const byCur = { AUD: 0, CNY: 0, USD: 0 };
         const details = investAccs.map(acc => {
           const book = balances[acc.id] || 0;
           const realized = getAccountRealizedIncome(acc.id);
-          if (acc.investMode === 'holdings') {
+          if (acc.investMode === 'property') {
+            hasProperty = true;
+            const ps = getPropertyStats(acc, balances);
+            const value = ps.equity; // Equity = Property Value - Mortgage
+            const cost = ps.purchasePrice > 0 ? round2(ps.purchasePrice - ps.mortgage) : value;
+            const pl = ps.appreciation;
+            const plPct = ps.appreciationPct;
+            const convVal = convertAmount(value, acc.currency, baseCur, fx);
+            const convCost = convertAmount(cost, acc.currency, baseCur, fx);
+            const convPL = convertAmount(pl, acc.currency, baseCur, fx);
+            if (incProp) {
+              totalValue += convVal; totalCost += convCost; totalPL += convPL;
+              byCur[acc.currency] = round2((byCur[acc.currency] || 0) + value);
+            }
+            return { acc, mode: 'property', propStats: ps, value, cost, pl, plPct, convVal: round2(convVal), includedInTotals: incProp };
+          } else if (acc.investMode === 'holdings') {
             const hs = getAccountHoldingsStats(acc);
             const value = round2(book + hs.marketValue);
             const netCashPrincipal = round2(book - realized);
@@ -963,7 +1026,7 @@
             const convPL = convertAmount(pl, acc.currency, baseCur, fx);
             totalValue += convVal; totalCost += convCost; totalPL += convPL;
             byCur[acc.currency] = round2((byCur[acc.currency] || 0) + value);
-            return { acc, mode: 'holdings', cash: book, holdingsStats: hs, value, cost, realized, pl, plPct, convVal: round2(convVal) };
+            return { acc, mode: 'holdings', cash: book, holdingsStats: hs, value, cost, realized, pl, plPct, convVal: round2(convVal), includedInTotals: true };
           } else {
             const delta = Number(acc.valuationDelta) || 0;
             const value = round2(book + delta);
@@ -975,7 +1038,7 @@
             const convPL = convertAmount(pl, acc.currency, baseCur, fx);
             totalValue += convVal; totalCost += convCost; totalPL += convPL;
             byCur[acc.currency] = round2((byCur[acc.currency] || 0) + value);
-            return { acc, mode: 'manual', book, netPrincipal, realized, delta, value, pl, plPct, convVal: round2(convVal) };
+            return { acc, mode: 'manual', book, netPrincipal, realized, delta, value, pl, plPct, convVal: round2(convVal), includedInTotals: true };
           }
         });
 
@@ -984,6 +1047,7 @@
           totalCost: round2(totalCost),
           totalPL: round2(totalPL),
           totalPLPct: totalCost > 0 ? round2((totalPL / totalCost) * 100) : 0,
+          hasProperty,
           byCur,
           details,
         };
@@ -991,10 +1055,23 @@
 
       function computeNetWorth(baseCur = state.baseCurrency) {
         const balances = computeAccountBalances();
+        const incProp = state.includePropertyInTotals !== false;
         let totalAssets = 0, totalLiabilities = 0;
         let audTotal = 0, cnyTotal = 0, usdTotal = 0;
+        let hasProperty = false;
         for (const acc of state.accounts) {
           if (acc.archived) continue;
+          if (acc.group === 'invest' && acc.investMode === 'property') {
+            hasProperty = true;
+            if (!incProp) continue;
+            const ps = getPropertyStats(acc, balances);
+            if (acc.currency === 'AUD') audTotal = round2(audTotal + ps.equity);
+            else if (acc.currency === 'CNY') cnyTotal = round2(cnyTotal + ps.equity);
+            else if (acc.currency === 'USD') usdTotal = round2(usdTotal + ps.equity);
+            totalAssets += convertAmount(ps.propertyValue, acc.currency, baseCur, state.fx);
+            totalLiabilities += convertAmount(ps.mortgage, acc.currency, baseCur, state.fx);
+            continue;
+          }
           const b = getAccountDisplayValue(acc, balances);
           if (acc.currency === 'AUD') audTotal = round2(audTotal + b);
           else if (acc.currency === 'CNY') cnyTotal = round2(cnyTotal + b);
@@ -1008,6 +1085,7 @@
           audTotal,
           cnyTotal,
           usdTotal,
+          hasProperty,
           totalAssets: round2(totalAssets),
           totalLiabilities: round2(totalLiabilities),
           netWorth: round2(totalAssets - totalLiabilities),
@@ -1955,7 +2033,11 @@
         const investList = state.accounts
           .filter(a => a.group === 'invest' && (ui.showArchivedAcc || !a.archived))
           .sort((a, b) => (a.order || 0) - (b.order || 0));
-        const investSumBase = round2(investList.reduce((acc, a) => acc + convertAmount(getAccountDisplayValue(a, nw.balances), a.currency, base, fx), 0));
+        const incProp = state.includePropertyInTotals !== false;
+        const investSumBase = round2(investList.reduce((acc, a) => {
+          if (a.investMode === 'property' && !incProp) return acc;
+          return acc + convertAmount(getAccountDisplayValue(a, nw.balances), a.currency, base, fx);
+        }, 0));
 
         const grouped = ACCOUNT_GROUPS.filter(g => g.id !== 'invest').map(g => {
           const list = state.accounts
@@ -1968,11 +2050,18 @@
         return `
           <!-- Net Worth Hero -->
           <div class="card hero">
-            <div class="row-between">
+            <div class="row-between wrap">
               <span class="muted-hero">净资产总览 (${base} 折算)</span>
-              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
-                切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
-              </button>
+              <div class="row" style="gap:6px">
+                ${nw.hasProperty ? `
+                  <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleIncludeProperty()">
+                    ${incProp ? '🏠 含房产 ✓' : '🏠 不含房产'}
+                  </button>
+                ` : ''}
+                <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                  切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
+                </button>
+              </div>
             </div>
             <div class="hero-big mono mt4">${esc(fmtMoney(nw.netWorth, base))}</div>
             <div class="muted-hero mt4 mono">参考汇率：1 AUD = ¥${fx.audToCny} / US$${fx.audToUsd}</div>
@@ -2078,7 +2167,7 @@
 
         // Allocation segments
         const allocItems = pf.details
-          .filter(d => d.convVal > 0)
+          .filter(d => d.includedInTotals && d.convVal > 0)
           .sort((a, b) => b.convVal - a.convVal)
           .map((d, idx) => ({
             name: d.acc.name,
@@ -2089,11 +2178,18 @@
         return `
           <!-- Portfolio Hero -->
           <div class="card hero">
-            <div class="row-between">
-              <span class="muted-hero">投资组合总市值 (${base} 折算)</span>
-              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
-                切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
-              </button>
+            <div class="row-between wrap">
+              <span class="muted-hero">投资组合总净值 (${base} 折算)</span>
+              <div class="row" style="gap:6px">
+                ${pf.hasProperty ? `
+                  <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleIncludeProperty()">
+                    ${state.includePropertyInTotals !== false ? '🏠 含房产 ✓' : '🏠 不含房产'}
+                  </button>
+                ` : ''}
+                <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                  切换 ${nextCur} ${CURRENCIES[nextCur].symbol} ⇄
+                </button>
+              </div>
             </div>
             <div class="hero-big mono mt4">${esc(fmtMoney(pf.totalValue, base))}</div>
             <div class="muted-hero mt4">浮动盈亏仅计入净资产，不影响日常收支报表</div>
@@ -2144,6 +2240,51 @@
             const acc = d.acc;
             const cur = acc.currency;
             const plCls = d.pl > 0.004 ? 'tx-inc' : (d.pl < -0.004 ? 'tx-exp' : 'tx-mut');
+
+            if (d.mode === 'property') {
+              const ps = d.propStats;
+              const migCands = getHistoricalMortgageExpenses(cur);
+              const appCls = ps.appreciation > 0.004 ? 'tx-inc' : (ps.appreciation < -0.004 ? 'tx-exp' : 'tx-mut');
+              return `
+                <div class="card" style="padding:12px 14px">
+                  <div class="row-between">
+                    <div class="acc-name">
+                      <span>🏠 ${esc(acc.name)}</span>
+                      <span class="pill ${cur.toLowerCase()}">${cur}</span>
+                      <span class="pill">房产净值</span>
+                    </div>
+                    <div class="row" style="gap:6px;flex-shrink:0">
+                      <div style="text-align:right">
+                        <div class="b mono" style="font-size:15.5px">${esc(fmtMoney(ps.equity, cur))}</div>
+                        ${cur !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(d.convVal, base))}</div>` : ''}
+                      </div>
+                      <button type="button" class="icon-btn" title="编辑房产账户" onclick="APP.openAccountModal('${esc(acc.id)}')">✏️</button>
+                    </div>
+                  </div>
+                  <div class="grid2 mt8">
+                    <div class="kpi-card" style="padding:8px 10px">
+                      <div class="kpi-lbl">房屋估值${ps.purchasePrice > 0 ? ` (${ps.appreciation >= 0 ? '+' : ''}${ps.appreciationPct}%)` : ''}</div>
+                      <div class="kpi-val ${ps.purchasePrice > 0 ? appCls : ''}" style="font-size:13.5px">${esc(fmtMoney(ps.propertyValue, cur))}</div>
+                    </div>
+                    <div class="kpi-card" style="padding:8px 10px">
+                      <div class="kpi-lbl">剩余房贷（负债）</div>
+                      <div class="kpi-val ${ps.mortgage > 0 ? 'tx-exp' : ''}" style="font-size:13.5px">${esc(fmtMoney(ps.mortgage, cur))}</div>
+                    </div>
+                  </div>
+                  ${ps.rent12m > 0 ? `
+                    <div class="xs mono mt8" style="background:#faf9f5;padding:7px 10px;border-radius:9px;border:1px solid var(--border)">
+                      近一年租金：<b>${esc(fmtMoney(ps.rent12m, cur))}</b>${ps.fee12m > 0 ? ` · 物业费 ${esc(fmtMoney(ps.fee12m, cur))} · 净租金 <b>${esc(fmtMoney(ps.netRent12m, cur))}</b>` : ''}${ps.netYield > 0 ? ` · 净租售比 <b>${ps.netYield}%</b>` : ''}
+                    </div>
+                  ` : ''}
+                  <div class="row wrap mt10" style="gap:6px">
+                    <button type="button" class="btn xs" onclick="APP.openMortgagePayModal('${esc(acc.id)}')">💸 记还贷</button>
+                    <button type="button" class="btn xs soft" onclick="APP.openPropertyValModal('${esc(acc.id)}')">📊 更新估值/房贷</button>
+                    ${migCands.length ? `<button type="button" class="btn xs ghost" onclick="APP.openMigrateMortgageModal('${esc(acc.id)}')">🔄 迁历史房贷 (${migCands.length})</button>` : ''}
+                    <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 流水</button>
+                  </div>
+                </div>
+              `;
+            }
 
             if (d.mode === 'holdings') {
               const holdings = acc.holdings || [];
@@ -2878,14 +3019,32 @@
                   <select id="acc-invest-mode" class="sel" onchange="APP.onAccountGroupChange($('acc-grp').value)">
                     <option value="manual" ${curMode === 'manual' ? 'selected' : ''}>📝 手动更新市值（适合理财 / 国债 / 定存 / 国内基金）</option>
                     <option value="holdings" ${curMode === 'holdings' ? 'selected' : ''}>📈 持仓自动报价（适合美股 / ETF 券商账户）</option>
+                    <option value="property" ${curMode === 'property' ? 'selected' : ''}>🏠 房产投资（估值 + 剩余房贷 + 本息还贷）</option>
                   </select>
                 </div>
               ` : ''}
-              <div>
-                <label class="lbl">${acc ? (curGrp === 'invest' && curMode === 'holdings' ? `可用现金余额 (${curCode}) · 修改即平账` : `当前账面余额 (${curCode}) · 修改即平账`) : (curGrp === 'invest' && curMode === 'holdings' ? '初始可用现金（可选，股票持仓创建后添加）' : '初始余额（可选，欠款可填负数）')}</label>
-                <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(curBalDraft)}" />
-                ${acc ? `<div class="xs mt4">原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。</div>` : ''}
-              </div>
+              ${(curGrp === 'invest' && curMode === 'property') ? `
+                <div class="grid2">
+                  <div>
+                    <label class="lbl">当前房屋估值 (${curCode})</label>
+                    <input id="acc-prop-val" type="number" step="100" min="0" inputmode="decimal" class="inp mono" placeholder="如 3000000" value="${esc((data && data.draftPropVal !== undefined) ? data.draftPropVal : (acc ? (acc.propertyValue || 0) : ''))}" />
+                  </div>
+                  <div>
+                    <label class="lbl">当前剩余房贷 (${curCode})</label>
+                    <input id="acc-prop-mort" type="number" step="100" min="0" inputmode="decimal" class="inp mono" placeholder="已还清填 0" value="${esc((data && data.draftPropMort !== undefined) ? data.draftPropMort : (acc ? getPropertyStats(acc, computeAccountBalances()).mortgage : 0))}" />
+                  </div>
+                </div>
+                <div>
+                  <label class="lbl">买入总成本 (${curCode}，可选，用于算累计涨跌)</label>
+                  <input id="acc-prop-cost" type="number" step="100" min="0" inputmode="decimal" class="inp mono" placeholder="如 2800000" value="${esc((data && data.draftPropCost !== undefined) ? data.draftPropCost : (acc ? (acc.purchasePrice || '') : ''))}" />
+                </div>
+              ` : `
+                <div>
+                  <label class="lbl">${acc ? (curGrp === 'invest' && curMode === 'holdings' ? `可用现金余额 (${curCode}) · 修改即平账` : `当前账面余额 (${curCode}) · 修改即平账`) : (curGrp === 'invest' && curMode === 'holdings' ? '初始可用现金（可选，股票持仓创建后添加）' : '初始余额（可选，欠款可填负数）')}</label>
+                  <input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(curBalDraft)}" />
+                  ${acc ? `<div class="xs mt4">原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。</div>` : ''}
+                </div>
+              `}
               ${acc ? `
                 <label class="row" style="font-size:13px">
                   <input id="acc-arch" type="checkbox" ${acc.archived ? 'checked' : ''} />
@@ -3029,6 +3188,107 @@
               </div>
               <button type="button" class="btn full" onclick="APP.saveBrokerCash('${esc(acc.id)}')">保存现金余额</button>
             </div>
+          `;
+        } else if (type === 'propertyVal') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const ps = getPropertyStats(acc, computeAccountBalances());
+          title = `📊 更新估值与房贷 · ${acc.name}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div class="card soft">
+                <div class="xs">当前房产净值 (${acc.currency})</div>
+                <div class="h2 mono mt4">${esc(fmtMoney(ps.equity, acc.currency))}</div>
+              </div>
+              <div>
+                <label class="lbl">最新房屋估值 (${acc.currency})</label>
+                <input id="pval-market" type="number" step="100" min="0" inputmode="decimal" class="inp mono" value="${ps.propertyValue}" />
+              </div>
+              <div>
+                <label class="lbl">当前剩余房贷本金 (${acc.currency})</label>
+                <input id="pval-mort" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" value="${ps.mortgage}" />
+                <div class="xs mt4">如果由公积金等账外账户自动还贷，可直接在此更新最新剩余房贷余额。</div>
+              </div>
+              <div>
+                <label class="lbl">买入总成本 (${acc.currency}，可选)</label>
+                <input id="pval-cost" type="number" step="100" min="0" inputmode="decimal" class="inp mono" value="${ps.purchasePrice || ''}" />
+              </div>
+              <button type="button" class="btn full" onclick="APP.savePropertyVal('${esc(acc.id)}')">保存最新估值与房贷</button>
+            </div>
+          `;
+        } else if (type === 'mortgagePay') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const balances = computeAccountBalances();
+          const ps = getPropertyStats(acc, balances);
+          const payAccs = state.accounts.filter(a => !a.archived && a.id !== acc.id && a.currency === acc.currency);
+          title = `💸 记一笔还房贷 · ${acc.name}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div class="card soft">
+                <div class="xs">当前剩余房贷本金 (${acc.currency})</div>
+                <div class="h2 mono tx-exp mt4">${esc(fmtMoney(ps.mortgage, acc.currency))}</div>
+              </div>
+              <div>
+                <label class="lbl">付款账户</label>
+                <select id="mpay-from" class="sel">
+                  ${payAccs.map(a => `<option value="${esc(a.id)}">${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                  <option value="__external__">🏛️ 账外账户自动扣款（如公积金，不扣本账本银行卡）</option>
+                </select>
+              </div>
+              <div class="grid2">
+                <div>
+                  <label class="lbl">还本金 (${acc.currency} · 不算支出)</label>
+                  <input id="mpay-prin" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" placeholder="如 4000" />
+                </div>
+                <div>
+                  <label class="lbl">还利息 (${acc.currency} · 可选)</label>
+                  <input id="mpay-int" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" value="0" />
+                </div>
+              </div>
+              <div>
+                <label class="lbl">时间</label>
+                <input id="mpay-date" type="datetime-local" class="inp sm" value="${esc(toDatetimeLocal(nowDateTimeStr()))}" />
+              </div>
+              <div>
+                <label class="lbl">备注（可选）</label>
+                <input id="mpay-note" type="text" class="inp sm" placeholder="例如 12月还房贷" />
+              </div>
+              <div class="xs">💡 <b>还本金</b>将记为「银行卡 → 房产账户」转账并直接扣减剩余房贷，<b>不计入月度消费支出</b>；若填了还利息，仅利息部分记为「居家生活 → 房贷」支出。</div>
+              <button type="button" class="btn full" onclick="APP.executeMortgagePay('${esc(acc.id)}')">确认还贷</button>
+            </div>
+          `;
+        } else if (type === 'migrateMortgage') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const cands = getHistoricalMortgageExpenses(acc.currency);
+          title = `🔄 迁移历史房贷记录 · ${acc.name}`;
+          body = `
+            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">
+              勾选你希望<b>不再计入日常支出</b>的历史房贷记录，一键转为「转账还贷」：<br/>
+              • 原付款银行卡余额<b>完全不变</b><br/>
+              • 你设定的今日剩余房贷<b>保持不变</b><br/>
+              • 历史月度/年度支出报表会自动剔除这些还贷额
+            </div>
+            ${!cands.length ? '<div class="empty sm">没有待迁移的历史房贷支出记录</div>' : `
+              <div class="col" style="gap:6px;max-height:260px;overflow-y:auto;margin:8px 0">
+                ${cands.map(t => {
+                  const pAcc = getAccountById(t.accountId);
+                  const isLikelyNotPrincipal = /翻译|利息/.test(t.note || '');
+                  return `
+                    <label class="row" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:#faf9f5;cursor:pointer">
+                      <input type="checkbox" class="mig-mort-cb" value="${esc(t.id)}" ${isLikelyNotPrincipal ? '' : 'checked'} />
+                      <div class="flex1">
+                        <div class="b" style="font-size:12.5px">${esc(dateOnly(t.date))} · ${esc(pAcc ? pAcc.name : '账户')}</div>
+                        <div class="xs">${esc(t.cat1)}/${esc(t.cat2)}${t.note ? ' · ' + esc(t.note) : ''}</div>
+                      </div>
+                      <span class="b mono tx-exp">${esc(fmtMoney(t.amount, t.currency))}</span>
+                    </label>
+                  `;
+                }).join('')}
+              </div>
+              <button type="button" class="btn full" onclick="APP.executeMigrateMortgage('${esc(acc.id)}')">确认转为转账还贷（移出支出报表）</button>
+            `}
           `;
         } else if (type === 'valuation') {
           const acc = getAccountById(data.accId);
@@ -3546,6 +3806,12 @@
           ui.modal = { type: 'account', data: { id, icon: acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦' } };
           renderModal();
         },
+        toggleIncludeProperty() {
+          state.includePropertyInTotals = state.includePropertyInTotals === false;
+          saveState();
+          render();
+          showToast(state.includePropertyInTotals ? '总资产已包含房产净值' : '已切换为纯流动金融资产视图');
+        },
         openInvestAccountModal() {
           ui.modal = { type: 'account', data: { id: null, defaultGroup: 'invest', defaultCur: 'USD', defaultInvestMode: 'holdings' } };
           renderModal();
@@ -3557,6 +3823,9 @@
           if ($('acc-cur')) ui.modal.data.draftCur = $('acc-cur').value;
           if ($('acc-bal')) ui.modal.data.draftBal = $('acc-bal').value;
           if ($('acc-invest-mode')) ui.modal.data.draftInvestMode = $('acc-invest-mode').value;
+          if ($('acc-prop-val')) ui.modal.data.draftPropVal = $('acc-prop-val').value;
+          if ($('acc-prop-mort')) ui.modal.data.draftPropMort = $('acc-prop-mort').value;
+          if ($('acc-prop-cost')) ui.modal.data.draftPropCost = $('acc-prop-cost').value;
           renderModal();
         },
         saveAccount(id) {
@@ -3564,9 +3833,13 @@
           if (!name) return showToast('请输入账户名称', 'err');
           const cur = normCurrency($('acc-cur').value);
           const grp = $('acc-grp').value;
-          const investMode = (grp === 'invest' && $('acc-invest-mode')) ? ($('acc-invest-mode').value === 'holdings' ? 'holdings' : 'manual') : 'manual';
+          const rawMode = (grp === 'invest' && $('acc-invest-mode')) ? $('acc-invest-mode').value : 'manual';
+          const investMode = ['holdings', 'property'].includes(rawMode) ? rawMode : 'manual';
           const icon = defaultAccountIcon(grp);
           const targetBalRaw = $('acc-bal') ? parseFloat($('acc-bal').value) : NaN;
+          const propVal = $('acc-prop-val') ? Math.max(0, round2(parseFloat($('acc-prop-val').value) || 0)) : 0;
+          const propMort = $('acc-prop-mort') ? Math.max(0, round2(parseFloat($('acc-prop-mort').value) || 0)) : 0;
+          const propCost = $('acc-prop-cost') ? Math.max(0, round2(parseFloat($('acc-prop-cost').value) || 0)) : 0;
           let adjustMsg = '';
 
           if (id) {
@@ -3588,7 +3861,12 @@
                 if (t.toAccountId === acc.id) t.toCurrency = cur;
               });
             }
-            if (!Number.isNaN(targetBalRaw)) {
+            if (investMode === 'property') {
+              acc.propertyValue = propVal;
+              acc.purchasePrice = propCost;
+              acc.mortgageBase = round2(propMort + curBal);
+              acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
+            } else if (!Number.isNaN(targetBalRaw)) {
               const delta = round2(round2(targetBalRaw) - curBal);
               if (delta !== 0) {
                 state.transactions.unshift({
@@ -3608,28 +3886,155 @@
             const newAcc = {
               id: uid('acc'),
               name, currency: cur, group: grp, icon,
-              investMode, valuationDelta: 0, valuationUpdatedAt: '', holdings: [],
+              investMode, valuationDelta: 0,
+              valuationUpdatedAt: investMode === 'property' ? dateOnly(nowDateTimeStr()) : '',
+              propertyValue: investMode === 'property' ? propVal : 0,
+              purchasePrice: investMode === 'property' ? propCost : 0,
+              mortgageBase: investMode === 'property' ? propMort : 0,
+              holdings: [],
               archived: false, order: state.accounts.length,
             };
             state.accounts.push(newAcc);
-            const initBal = Number.isNaN(targetBalRaw) ? 0 : round2(targetBalRaw);
-            if (initBal !== 0) {
-              state.transactions.unshift({
-                id: uid('tx'),
-                type: 'adjust',
-                date: nowDateTimeStr(),
-                cat1: '', cat2: '',
-                accountId: newAcc.id,
-                currency: cur,
-                amount: initBal,
-                note: '开户初始余额',
-              });
+            if (investMode !== 'property') {
+              const initBal = Number.isNaN(targetBalRaw) ? 0 : round2(targetBalRaw);
+              if (initBal !== 0) {
+                state.transactions.unshift({
+                  id: uid('tx'),
+                  type: 'adjust',
+                  date: nowDateTimeStr(),
+                  cat1: '', cat2: '',
+                  accountId: newAcc.id,
+                  currency: cur,
+                  amount: initBal,
+                  note: '开户初始余额',
+                });
+              }
             }
           }
           ui.modal = null;
           saveState();
           render();
           showToast('已保存账户' + adjustMsg, 'ok');
+        },
+        openPropertyValModal(accId) {
+          ui.modal = { type: 'propertyVal', data: { accId } };
+          renderModal();
+        },
+        savePropertyVal(accId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const mv = round2(parseFloat($('pval-market').value));
+          const mort = round2(parseFloat($('pval-mort').value));
+          const cost = round2(parseFloat($('pval-cost').value) || 0);
+          if (Number.isNaN(mv) || mv < 0) return showToast('请输入有效房屋估值', 'err');
+          if (Number.isNaN(mort) || mort < 0) return showToast('请输入有效剩余房贷', 'err');
+          const book = computeAccountBalances()[acc.id] || 0;
+          acc.propertyValue = mv;
+          acc.purchasePrice = Math.max(0, cost);
+          acc.mortgageBase = round2(mort + book);
+          acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`已更新「${acc.name}」估值与房贷`, 'ok');
+        },
+        openMortgagePayModal(accId) {
+          ui.modal = { type: 'mortgagePay', data: { accId } };
+          renderModal();
+        },
+        executeMortgagePay(accId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const fromId = $('mpay-from').value;
+          const prin = Math.max(0, round2(parseFloat($('mpay-prin').value) || 0));
+          const intr = Math.max(0, round2(parseFloat($('mpay-int').value) || 0));
+          if (!(prin > 0 || intr > 0)) return showToast('请填写还本金或还利息金额', 'err');
+          const dt = fromDatetimeLocal($('mpay-date').value);
+          const note = ($('mpay-note').value || '').trim();
+
+          if (fromId === '__external__') {
+            if (prin > 0) {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'adjust',
+                date: dt,
+                cat1: '', cat2: '',
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: prin,
+                note: note || '账外账户(如公积金)还房贷本金',
+              });
+            }
+          } else {
+            const fromAcc = getAccountById(fromId);
+            if (!fromAcc) return showToast('付款账户无效', 'err');
+            if (prin > 0) {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'transfer',
+                date: dt,
+                cat1: '', cat2: '',
+                fromAccountId: fromAcc.id,
+                toAccountId: acc.id,
+                currency: fromAcc.currency,
+                amount: prin,
+                toCurrency: acc.currency,
+                toAmount: prin,
+                note: note || `还房贷本金 → ${acc.name}`,
+              });
+            }
+            if (intr > 0) {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'expense',
+                date: dt,
+                cat1: '居家生活',
+                cat2: '房贷',
+                accountId: fromAcc.id,
+                currency: fromAcc.currency,
+                amount: intr,
+                note: note || `${acc.name} 房贷利息`,
+              });
+            }
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`✅ 已记还贷（本金 ${fmtMoney(prin, acc.currency)}${intr > 0 ? `，利息 ${fmtMoney(intr, acc.currency)}` : ''}）`, 'ok');
+        },
+        openMigrateMortgageModal(accId) {
+          ui.modal = { type: 'migrateMortgage', data: { accId } };
+          renderModal();
+        },
+        executeMigrateMortgage(accId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const checked = Array.from(document.querySelectorAll('.mig-mort-cb:checked')).map(el => el.value);
+          if (!checked.length) return showToast('请至少勾选一条记录', 'err');
+          const idSet = new Set(checked);
+          let migratedSum = 0;
+          let count = 0;
+          state.transactions.forEach(t => {
+            if (!idSet.has(t.id) || t.type !== 'expense') return;
+            const fromId = t.accountId;
+            t.type = 'transfer';
+            t.fromAccountId = fromId;
+            t.toAccountId = acc.id;
+            t.accountId = '';
+            t.cat1 = '';
+            t.cat2 = '';
+            t.toCurrency = acc.currency;
+            t.toAmount = t.amount;
+            t.note = t.note ? `还房贷(${t.note})` : '还房贷';
+            migratedSum = round2(migratedSum + t.amount);
+            count++;
+          });
+          // Shift mortgageBase by migratedSum so today's remaining mortgage stays exactly as configured!
+          acc.mortgageBase = round2((acc.mortgageBase || 0) + migratedSum);
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`✅ 已将 ${count} 笔历史房贷转为转账还贷（已移出支出报表）`, 'ok');
         },
         openHoldingModal(accId, holdingId) {
           ui.modal = { type: 'holding', data: { accId, holdingId } };
