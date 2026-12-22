@@ -489,11 +489,27 @@ test('14. US Stock holdings account calculates live quotes via Finnhub, isolates
     assert.equal(rIbkr.holdings.length, 2);
     assert.equal(rIbkr.holdings[0].price, 150);
 
-    // Update brokerage cash via dedicated quick cash modal (+$300 -> $500 cash total)
+    // 1. Update brokerage cash as principal adjustment ($200 -> $500)
     APP.openBrokerCashModal(ibkr.id);
+    APP.setBrokerCashMode('adjust');
     $('broker-cash-inp').value = '500';
     APP.saveBrokerCash(ibkr.id);
     assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 3100); // $500 cash + $2600 holdings
+    assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2500);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 600);
+
+    // 2. Update brokerage cash with interest earned ($500 -> $525 -> +$25 利息收入)
+    APP.openBrokerCashModal(ibkr.id);
+    APP.setBrokerCashMode('interest');
+    $('broker-cash-inp').value = '525';
+    APP.saveBrokerCash(ibkr.id);
+    const pfAfterInt = T.computeInvestmentPortfolio('USD');
+    assert.equal(pfAfterInt.totalValue, 3125); // $525 cash + $2600 holdings
+    assert.equal(pfAfterInt.totalCost, 2500);  // Principal stays $2500 (interest is profit, not cost!)
+    assert.equal(pfAfterInt.totalPL, 625);     // $600 stock profit + $25 cash interest
+    assert.equal(T.state.transactions[0].type, 'income');
+    assert.equal(T.state.transactions[0].cat2, '利息收入');
+    assert.equal(T.state.transactions[0].amount, 25);
 
     // Render Investments tab without errors
     APP.setTab('investments');

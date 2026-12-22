@@ -954,7 +954,8 @@
           if (acc.investMode === 'holdings') {
             const hs = getAccountHoldingsStats(acc);
             const value = round2(book + hs.marketValue);
-            const cost = round2(book + hs.costBasis);
+            const netCashPrincipal = round2(book - realized);
+            const cost = round2(netCashPrincipal + hs.costBasis);
             const pl = round2(hs.pl + realized);
             const plPct = cost > 0 ? round2((pl / cost) * 100) : 0;
             const convVal = convertAmount(value, acc.currency, baseCur, fx);
@@ -2164,7 +2165,7 @@
                       </div>
                     </div>
                     <div class="row-between mt8 xs mono" style="flex-wrap:wrap;gap:6px">
-                      <span>可用现金：<b>${esc(fmtMoney(d.cash, cur))}</b> · 持仓：<b>${esc(fmtMoney(d.holdingsStats.marketValue, cur))}</b></span>
+                      <span>可用现金：<b>${esc(fmtMoney(d.cash, cur))}</b>${d.realized > 0 ? ` (含息/分红 ${esc(fmtMoney(d.realized, cur))})` : ''} · 持仓：<b>${esc(fmtMoney(d.holdingsStats.marketValue, cur))}</b></span>
                       <span class="b ${plCls}">盈亏 ${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)</span>
                     </div>
                   </div>
@@ -2172,7 +2173,7 @@
                   <div class="hold-item" style="background:#fcfbf8" onclick="APP.openBrokerCashModal('${esc(acc.id)}')">
                     <div class="flex1">
                       <div class="b" style="font-size:13px">💵 账户可用现金</div>
-                      <div class="xs mt4">点击直接填写或修改券商账户内的未买股现金</div>
+                      <div class="xs mt4">点击更新现金余额，可选将差额记为利息/分红收益</div>
                     </div>
                     <div class="row" style="gap:6px;flex-shrink:0">
                       <span class="b mono" style="font-size:14.5px">${esc(fmtMoney(d.cash, cur))}</span>
@@ -2934,6 +2935,7 @@
           const acc = getAccountById(data.accId);
           if (!acc) return;
           const curCash = computeAccountBalances()[acc.id] || 0;
+          const mode = data.mode || (curCash > 0 ? 'interest' : 'adjust');
           title = `💵 券商可用现金 · ${acc.name}`;
           body = `
             <div class="col" style="gap:10px">
@@ -2942,9 +2944,31 @@
                 <div class="h2 mono mt4">${esc(fmtMoney(curCash, acc.currency))}</div>
               </div>
               <div>
+                <label class="lbl">更新方式</label>
+                <div class="seg c2">
+                  <button type="button" class="${mode === 'interest' ? 'active inc' : ''}" onclick="APP.setBrokerCashMode('interest')">💰 差额记为利息/分红</button>
+                  <button type="button" class="${mode === 'adjust' ? 'active' : ''}" onclick="APP.setBrokerCashMode('adjust')">⚖️ 仅调整本金余额</button>
+                </div>
+              </div>
+              ${mode === 'interest' ? `
+                <div>
+                  <label class="lbl">收益分类</label>
+                  <select id="broker-cash-cat" class="sel sm">
+                    <option value="利息收入" ${(data.subCat || '利息收入') === '利息收入' ? 'selected' : ''}>🏦 利息收入（现金利息）</option>
+                    <option value="理财收入" ${data.subCat === '理财收入' ? 'selected' : ''}>📈 理财收入（股息分红）</option>
+                  </select>
+                </div>
+              ` : ''}
+              <div>
                 <label class="lbl">输入当前实际可用现金余额 (${acc.currency})</label>
-                <input id="broker-cash-inp" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${curCash}" />
-                <div class="xs mt4">此现金会自动与持仓市值相加，计入该投资账户总资产与净资产。</div>
+                <input id="broker-cash-inp" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${esc(data.draftVal !== undefined ? data.draftVal : curCash)}" />
+                <div class="xs mt4">${mode === 'interest'
+                  ? '现金增加的差额会自动生成一笔「其他收入」，同时计入该投资账户的累计收益和你的收入报表。'
+                  : '仅做余额平账（适合首次填入现金或修正本金，不计入收益）。'}</div>
+              </div>
+              <div>
+                <label class="lbl">备注（可选）</label>
+                <input id="broker-cash-note" type="text" class="inp sm" placeholder="${mode === 'interest' ? '例如 闲置美元利息 / QQQ分红' : '例如 初始券商现金'}" value="${esc(data.draftNote || '')}" />
               </div>
               <button type="button" class="btn full" onclick="APP.saveBrokerCash('${esc(acc.id)}')">保存现金余额</button>
             </div>
@@ -3601,7 +3625,16 @@
           showToast('已删除持仓', 'ok');
         },
         openBrokerCashModal(accId) {
-          ui.modal = { type: 'brokerCash', data: { accId } };
+          const curCash = computeAccountBalances()[accId] || 0;
+          ui.modal = { type: 'brokerCash', data: { accId, mode: curCash > 0 ? 'interest' : 'adjust', subCat: '利息收入' } };
+          renderModal();
+        },
+        setBrokerCashMode(mode) {
+          if (!ui.modal || ui.modal.type !== 'brokerCash') return;
+          ui.modal.data.mode = mode;
+          if ($('broker-cash-inp')) ui.modal.data.draftVal = $('broker-cash-inp').value;
+          if ($('broker-cash-note')) ui.modal.data.draftNote = $('broker-cash-note').value;
+          if ($('broker-cash-cat')) ui.modal.data.subCat = $('broker-cash-cat').value;
           renderModal();
         },
         saveBrokerCash(accId) {
@@ -3611,22 +3644,42 @@
           if (Number.isNaN(target)) return showToast('请输入有效金额', 'err');
           const curCash = computeAccountBalances()[acc.id] || 0;
           const delta = round2(target - curCash);
+          const mode = (ui.modal && ui.modal.data && ui.modal.data.mode) || 'adjust';
+          const note = ($('broker-cash-note') && $('broker-cash-note').value.trim()) || '';
+          let msg = `已更新「${acc.name}」可用现金为 ${fmtMoney(target, acc.currency)}`;
+
           if (delta !== 0) {
-            state.transactions.unshift({
-              id: uid('tx'),
-              type: 'adjust',
-              date: nowDateTimeStr(),
-              cat1: '', cat2: '',
-              accountId: acc.id,
-              currency: acc.currency,
-              amount: delta,
-              note: '更新券商可用现金',
-            });
+            if (mode === 'interest' && delta > 0) {
+              const subCat = ($('broker-cash-cat') && $('broker-cash-cat').value) || '利息收入';
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'income',
+                date: nowDateTimeStr(),
+                cat1: '其他收入',
+                cat2: subCat,
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: delta,
+                note: note || `${acc.name} ${subCat}`,
+              });
+              msg = `已记入 ${subCat} ${fmtMoney(delta, acc.currency, { plus: true })}，现现金 ${fmtMoney(target, acc.currency)}`;
+            } else {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'adjust',
+                date: nowDateTimeStr(),
+                cat1: '', cat2: '',
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: delta,
+                note: note || '更新券商可用现金',
+              });
+            }
           }
           ui.modal = null;
           saveState();
           render();
-          showToast(`已更新「${acc.name}」可用现金为 ${fmtMoney(target, acc.currency)}`, 'ok');
+          showToast(msg, 'ok');
         },
         openValuationModal(accId) {
           ui.modal = { type: 'valuation', data: { accId } };
