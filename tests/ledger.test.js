@@ -220,3 +220,87 @@ test('6. Balance Adjust (平账) creates an adjust transaction matching target b
     app.close();
   }
 });
+
+test('7. Home uses popup entry modal without parenthetical currency hint', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    // Home renders trigger button, not inline form
+    assert.ok(document.getElementById('open-entry-btn'));
+    assert.equal(document.getElementById('entry-amt'), null);
+
+    // Open popup modal
+    APP.openEntryModal();
+    assert.equal(T.ui.modal.type, 'entry');
+    assert.ok(document.getElementById('entry-amt'));
+    const modalText = document.getElementById('modal-root').textContent;
+    assert.ok(modalText.includes('支出账户'));
+    assert.ok(!modalText.includes('自动决定币种'));
+
+    // Submit with keepOpen=true keeps modal open; keepOpen=false closes modal
+    APP.onEntryAmountInput('12.50');
+    APP.submitEntry(true);
+    assert.equal(T.ui.modal.type, 'entry');
+    assert.equal(T.state.transactions.length, 1);
+
+    APP.onEntryAmountInput('25.00');
+    APP.submitEntry(false);
+    assert.equal(T.ui.modal, null);
+    assert.equal(T.state.transactions.length, 2);
+  } finally {
+    app.close();
+  }
+});
+
+test('8. Account detail view (jumpToAccountTx) shows ALL historical months, not just current month', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const accA = T.state.accounts[0];
+    const accB = T.state.accounts[1];
+    T.state.transactions = [
+      { id: 'h1', type: 'expense', date: '2025-08-10 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accA.id, currency: accA.currency, amount: 50, note: 'old_2025_record' },
+      { id: 'h2', type: 'expense', date: '2026-04-15 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accA.id, currency: accA.currency, amount: 60, note: 'mid_2026_record' },
+      { id: 'h3', type: 'expense', date: '2026-12-20 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accA.id, currency: accA.currency, amount: 70, note: 'dec_2026_record' },
+      { id: 'h4', type: 'expense', date: '2026-12-20 12:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accB.id, currency: accB.currency, amount: 80, note: 'other_acc_record' },
+    ];
+    T.ui.homeMonth = '2026-12';
+    APP.jumpToAccountTx(accA.id);
+
+    const html = document.getElementById('app').textContent;
+    assert.ok(html.includes('old_2025_record'), 'Should include 2025-08 transaction');
+    assert.ok(html.includes('mid_2026_record'), 'Should include 2026-04 transaction');
+    assert.ok(html.includes('dec_2026_record'), 'Should include 2026-12 transaction');
+    assert.ok(!html.includes('other_acc_record'), 'Should exclude other account transactions');
+  } finally {
+    app.close();
+  }
+});
+
+test('9. Full JSON export/import preserves transactions, accounts, custom categories, and FX settings', async () => {
+  const app = await loadApp();
+  try {
+    const { T } = app;
+    T.state.baseCurrency = 'CNY';
+    T.state.fx.audToCny = 4.75;
+    T.state.accounts.push({ id: 'acc_custom', name: 'CommBank', currency: 'AUD', group: 'bank', archived: false, order: 9 });
+    T.state.categories.expense.push({ id: 'ce_pet', name: '宠物', icon: '🐾', color: '#0d9488', children: ['猫粮', '玩具'] });
+    T.state.transactions.push({
+      id: 'tx_exp1', type: 'expense', date: '2026-12-22 09:00:00',
+      cat1: '宠物', cat2: '猫粮', accountId: 'acc_custom', currency: 'AUD', amount: 65, note: 'Petbarn',
+    });
+
+    const exported = T.serializeSafe(T.state);
+    const parsed = JSON.parse(exported);
+    const restored = T.normalizeState(T.sanitizeForCloud(parsed));
+
+    assert.equal(restored.baseCurrency, 'CNY');
+    assert.equal(restored.fx.audToCny, 4.75);
+    assert.ok(restored.accounts.some(a => a.name === 'CommBank' && a.currency === 'AUD'));
+    assert.ok(restored.categories.expense.some(c => c.name === '宠物' && c.children.includes('猫粮')));
+    assert.equal(restored.transactions.length, 1);
+    assert.equal(restored.transactions[0].note, 'Petbarn');
+  } finally {
+    app.close();
+  }
+});

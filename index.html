@@ -474,7 +474,7 @@
           { id: 'ce_kid',   name: '子女费用', icon: '👶', color: '#d97706', children: ['宝宝用品', '宝宝食品', '宝宝其他', '子女学费', '医疗护理', '妈妈用品'] },
           { id: 'ce_med',   name: '医疗费用', icon: '🏥', color: '#dc2626', children: ['治疗费', '药品费'] },
           { id: 'ce_fun',   name: '休闲娱乐', icon: '🎮', color: '#0d9488', children: ['旅游', '运动', '聚会', 'K歌'] },
-          { id: 'ce_rel',   name: '人情费用', icon: '🎁', color: '#db2777', children: ['孝敬长辈', '礼金往来'] },
+          { id: 'ce_rel',   name: '人情费用', icon: '🎁', color: '#db2777', children: ['孝敬长辈'] },
           { id: 'ce_other', name: '其他杂项', icon: '📦', color: '#64748b', children: ['其他支出', '烂账损失'] },
         ],
         income: [
@@ -1202,8 +1202,10 @@
           const seen = new Set();
           defList.forEach(dc => {
             if (catMap[type][dc.name]) {
-              const merged = Array.from(new Set([...catMap[type][dc.name], ...dc.children]));
-              out.push({ ...dc, children: merged });
+              const refSet = catMap[type][dc.name];
+              const ordered = dc.children.filter(ch => refSet.has(ch));
+              refSet.forEach(ch => { if (!ordered.includes(ch)) ordered.push(ch); });
+              out.push({ ...dc, children: ordered });
               seen.add(dc.name);
             }
           });
@@ -1466,45 +1468,12 @@
         const monthTxs = filterTransactionsForPeriod('month', ui.homeMonth, 'ALL');
         const mSum = summarizeTransactions(monthTxs, base, rate);
 
-        // Quick entry state
-        const e = ui.entry;
-        const activeAccs = state.accounts.filter(a => !a.archived);
-        const selAcc = getAccountById(e.accountId) || activeAccs[0];
-        const fromAcc = getAccountById(e.fromAccountId) || activeAccs[0];
-        const toAcc = getAccountById(e.toAccountId) || activeAccs[1] || activeAccs[0];
-        const entryCur = e.type === 'transfer'
-          ? (fromAcc ? fromAcc.currency : 'AUD')
-          : (selAcc ? selAcc.currency : 'AUD');
-        const otherCur = entryCur === 'AUD' ? 'CNY' : 'AUD';
-        const isCrossTransfer = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
-        const amtNum = parseFloat(e.amount) || 0;
-        const eqText = amtNum > 0 ? `≈ ${fmtMoney(convertAmount(amtNum, entryCur, otherCur, rate), otherCur)}` : `1 AUD = ${rate} CNY`;
-
-        const catList = e.type === 'transfer' ? [] : (state.categories[e.type] || []);
-        const activeCat1 = catList.find(c => c.name === e.cat1) || catList[0];
-
-        // Recent memos for selected category
-        const recentMemos = [];
-        if (e.type !== 'transfer') {
-          const seenM = new Set();
-          for (const t of state.transactions) {
-            if (t.type === e.type && t.note && (!e.cat1 || t.cat1 === e.cat1)) {
-              const m = t.note.trim();
-              if (m && !seenM.has(m)) {
-                seenM.add(m);
-                recentMemos.push(m);
-                if (recentMemos.length >= 6) break;
-              }
-            }
-          }
-        }
-
         // Filtered transactions for display
         const f = ui.filter;
         const q = f.q.trim().toLowerCase();
-        const baseList = q
-          ? state.transactions
-          : monthTxs;
+        const selectedAcc = f.accountId !== 'all' ? getAccountById(f.accountId) : null;
+        const isAllHistory = Boolean(q) || f.accountId !== 'all';
+        const baseList = isAllHistory ? state.transactions : monthTxs;
         const filtered = baseList.filter(t => {
           if (f.type !== 'all' && t.type !== f.type) return false;
           if (f.currency !== 'all' && t.currency !== f.currency) return false;
@@ -1534,8 +1503,6 @@
           byDay[d].push(t);
         });
         const dayKeys = Object.keys(byDay).sort((a, b) => b.localeCompare(a));
-
-        const balances = computeAccountBalances();
 
         return `
           <!-- Monthly Summary Hero -->
@@ -1573,123 +1540,11 @@
             </div>
           </div>
 
-          <!-- Quick Entry Card -->
-          <div class="card">
-            <div class="row-between mb8">
-              <div class="h2">✏️ 记一笔</div>
-              <button type="button" class="btn xs ghost" onclick="APP.toggleEntryPanel()">
-                ${ui.entryOpen ? '收起' : '展开记账'}
-              </button>
-            </div>
-            ${ui.entryOpen ? `
-              <div class="seg c3 mb10">
-                <button type="button" class="${e.type === 'expense' ? 'active exp' : ''}" onclick="APP.setEntryType('expense')">支出</button>
-                <button type="button" class="${e.type === 'income' ? 'active inc' : ''}" onclick="APP.setEntryType('income')">收入</button>
-                <button type="button" class="${e.type === 'transfer' ? 'active trf' : ''}" onclick="APP.setEntryType('transfer')">转账</button>
-              </div>
-
-              <!-- Account Selector (Auto-determines Currency!) -->
-              ${e.type === 'transfer' ? `
-                <div class="row mb8">
-                  <div class="flex1">
-                    <label class="lbl">转出账户</label>
-                    <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
-                      ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
-                    </select>
-                  </div>
-                  <button type="button" class="icon-btn" style="margin-top:18px" title="互换账户" onclick="APP.swapTransferAccounts()">⇄</button>
-                  <div class="flex1">
-                    <label class="lbl">转入账户</label>
-                    <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
-                      ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
-                    </select>
-                  </div>
-                </div>
-              ` : `
-                <div class="mb8">
-                  <div class="row-between mb4">
-                    <label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}（自动决定币种）</label>
-                    <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
-                  </div>
-                  <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
-                  </select>
-                </div>
-              `}
-
-              <!-- Amount Input -->
-              <div class="amt-box mb8">
-                <span class="amt-sym ${e.type === 'expense' ? 'tx-exp' : (e.type === 'income' ? 'tx-inc' : 'tx-trf')}">${CURRENCIES[entryCur].symbol}</span>
-                <input id="entry-amt" type="number" step="0.01" min="0" inputmode="decimal" class="amt-inp"
-                  placeholder="0.00" value="${esc(e.amount)}"
-                  oninput="APP.onEntryAmountInput(this.value)" />
-                <span id="entry-eq" class="amt-eq">${esc(eqText)}</span>
-              </div>
-
-              ${isCrossTransfer ? `
-                <div class="card blue" style="padding:10px;margin-bottom:8px">
-                  <div class="row-between mb6">
-                    <span class="b" style="font-size:12.5px;color:var(--blue-tx)">💱 跨币种转账（${fromAcc.currency} → ${toAcc.currency}）</span>
-                    <span class="xs">参考汇率 1 AUD = ${rate} CNY</span>
-                  </div>
-                  <div class="row">
-                    <span class="sm">转入实收 (${toAcc.currency}):</span>
-                    <input id="entry-to-amt" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm flex1 mono"
-                      placeholder="自动换算，可手改" value="${esc(e.toAmount)}"
-                      oninput="APP.setEntryField('toAmount', this.value, true)" />
-                  </div>
-                </div>
-              ` : ''}
-
-              <!-- Category Picker (Expense / Income) -->
-              ${e.type !== 'transfer' ? `
-                <div class="mb8">
-                  <div class="row-between mb4">
-                    <label class="lbl" style="margin:0">分类</label>
-                    <button type="button" class="btn xs ghost" onclick="APP.openCategoryManager('${e.type}')">⚙️ 编辑分类</button>
-                  </div>
-                  <div class="cat-grid">
-                    ${catList.map(c => `
-                      <button type="button" class="cat-chip ${c.name === e.cat1 ? 'active' : ''}" onclick="APP.selectEntryCat1('${esc(c.name)}')">
-                        <span>${esc(c.icon)}</span><span>${esc(c.name)}</span>
-                      </button>
-                    `).join('')}
-                  </div>
-                  ${(activeCat1 && activeCat1.children && activeCat1.children.length) ? `
-                    <div class="cat-grid mt6">
-                      ${activeCat1.children.map(sub => `
-                        <button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')">
-                          ${esc(sub)}
-                        </button>
-                      `).join('')}
-                    </div>
-                  ` : ''}
-                </div>
-              ` : ''}
-
-              <!-- Date & Memo -->
-              <div class="grid2 mb8">
-                <div>
-                  <label class="lbl">时间</label>
-                  <input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}"
-                    onchange="APP.setEntryField('date', this.value, true)" />
-                </div>
-                <div>
-                  <label class="lbl">备注</label>
-                  <input id="entry-note" type="text" class="inp sm" placeholder="例如 Costco / 房租 / 午饭..."
-                    value="${esc(e.note)}" oninput="APP.setEntryField('note', this.value, true)" />
-                </div>
-              </div>
-              ${recentMemos.length ? `
-                <div class="memo-chips mb8">
-                  ${recentMemos.map(m => `<button type="button" class="memo-chip" onclick="APP.pickQuickMemo('${esc(m)}')">${esc(m)}</button>`).join('')}
-                </div>
-              ` : ''}
-
-              <button type="button" class="btn full ${e.type === 'expense' ? 'exp' : (e.type === 'income' ? 'inc' : 'trf')}" onclick="APP.submitEntry()">
-                保存这笔${e.type === 'expense' ? '支出' : (e.type === 'income' ? '收入' : '转账')}
-              </button>
-            ` : ''}
+          <!-- Primary Quick Entry Trigger Button -->
+          <div class="mb10">
+            <button type="button" id="open-entry-btn" class="btn full" style="padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,0.22)" onclick="APP.openEntryModal()">
+              ＋ 记一笔
+            </button>
           </div>
 
           <!-- Search & Filter Bar -->
@@ -1721,12 +1576,21 @@
             </div>
           </div>
 
+          ${selectedAcc ? `
+            <div class="card blue" style="padding:9px 12px;margin-bottom:10px">
+              <div class="row-between">
+                <span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔）</span>
+                <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">返回本月</button>
+              </div>
+            </div>
+          ` : ''}
+
           <!-- Ledger Stream -->
           ${!state.transactions.length ? `
             <div class="card empty">
               <div style="font-size:32px;margin-bottom:6px">📒</div>
               <div class="b">还没有记账记录</div>
-              <div class="sm mt4">可以直接在上方记一笔，或去「设置」一键导入你的随手记 Excel / 连接私有 Gist 云端账本。</div>
+              <div class="sm mt4">点击上方「＋ 记一笔」开始记账，或去「设置」一键导入你的随手记 Excel / 连接私有 Gist 云端账本。</div>
               <div class="row mt12" style="justify-content:center">
                 <button type="button" class="btn soft sm" onclick="APP.setTab('settings')">📥 导入随手记账本</button>
                 <button type="button" class="btn ghost sm" onclick="APP.openModal('sync')">☁️ 拉取云端备份</button>
@@ -1734,11 +1598,11 @@
             </div>
           ` : !dayKeys.length ? `
             <div class="card empty">
-              <div class="sm">${q ? '没有匹配搜索条件的记录' : '本月暂无记录，可切换月份或记一笔'}</div>
+              <div class="sm">${isAllHistory ? '没有匹配筛选条件的记录' : '本月暂无记录，可切换月份或点击「＋ 记一笔」'}</div>
             </div>
           ` : `
             <div class="row-between sm" style="padding:0 4px">
-              <span>${q ? `全局搜索匹配 ${filtered.length} 笔` : `${formatPeriodLabel('month', ui.homeMonth)} 共 ${filtered.length} 笔`}</span>
+              <span>${selectedAcc ? `${esc(selectedAcc.name)} 全部历史共 ${filtered.length} 笔` : (q ? `全局搜索匹配 ${filtered.length} 笔` : `${formatPeriodLabel('month', ui.homeMonth)} 共 ${filtered.length} 笔`)}</span>
               <span>点击任意一条可编辑或删除</span>
             </div>
             ${dayKeys.map(day => {
@@ -2132,17 +1996,17 @@
 
           <!-- Import / Export -->
           <div class="card">
-            <div class="h2 mb6">📥 随手记账本导入 & 数据备份</div>
-            <div class="sm mb10">支持直接选择随手记导出的 <b>.xlsx</b> 文件（自动解析收入、支出、转账、余额变更 4 个工作表），或导入/导出 JSON 与 CSV。</div>
+            <div class="h2 mb6">📥 随手记账本导入 & 完整数据备份</div>
+            <div class="sm mb10">JSON 完整备份包含<b>全部明细流水、所有账户及币种、全部自定义收支分类与汇率设置</b>；亦支持随手记 <b>.xlsx</b> 直接导入与 CSV 明细导出。</div>
             <input id="xlsx-file" type="file" accept=".xlsx" style="display:none" onchange="APP.onXlsxSelected(this)" />
             <input id="json-file" type="file" accept=".json" style="display:none" onchange="APP.onJsonSelected(this)" />
             <div class="grid2">
               <button type="button" class="btn soft sm" onclick="document.getElementById('xlsx-file').click()">📊 导入随手记 Excel (.xlsx)</button>
               <button type="button" class="btn ghost sm" onclick="document.getElementById('json-file').click()">📂 导入 JSON 备份</button>
-              <button type="button" class="btn ghost sm" onclick="APP.exportJson()">💾 导出 JSON 备份</button>
-              <button type="button" class="btn ghost sm" onclick="APP.exportCsv()">📄 导出 CSV 表格</button>
+              <button type="button" class="btn ghost sm" onclick="APP.exportJson()">💾 导出完整 JSON 备份</button>
+              <button type="button" class="btn ghost sm" onclick="APP.exportCsv()">📄 导出 CSV 明细</button>
             </div>
-            <div class="xs mt8">当前已存储：${state.accounts.length} 个账户 · ${state.transactions.length} 条流水记录</div>
+            <div class="xs mt8">当前已存储：${state.accounts.length} 个账户 · ${state.categories.expense.length + state.categories.income.length} 组分类 · ${state.transactions.length} 条流水记录</div>
           </div>
 
           <!-- FX Settings -->
@@ -2213,7 +2077,150 @@
         const { type, data } = ui.modal;
         let title = '', body = '';
 
-        if (type === 'sync') {
+        if (type === 'entry') {
+          syncUiDefaults();
+          const e = ui.entry;
+          const rate = state.fx.audToCny;
+          const balances = computeAccountBalances();
+          const activeAccs = state.accounts.filter(a => !a.archived);
+          const selAcc = getAccountById(e.accountId) || activeAccs[0];
+          const fromAcc = getAccountById(e.fromAccountId) || activeAccs[0];
+          const toAcc = getAccountById(e.toAccountId) || activeAccs[1] || activeAccs[0];
+          const entryCur = e.type === 'transfer'
+            ? (fromAcc ? fromAcc.currency : 'AUD')
+            : (selAcc ? selAcc.currency : 'AUD');
+          const otherCur = entryCur === 'AUD' ? 'CNY' : 'AUD';
+          const isCrossTransfer = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
+          const amtNum = parseFloat(e.amount) || 0;
+          const eqText = amtNum > 0 ? `≈ ${fmtMoney(convertAmount(amtNum, entryCur, otherCur, rate), otherCur)}` : `1 AUD = ${rate} CNY`;
+          const catList = e.type === 'transfer' ? [] : (state.categories[e.type] || []);
+          const activeCat1 = catList.find(c => c.name === e.cat1) || catList[0];
+
+          const recentMemos = [];
+          if (e.type !== 'transfer') {
+            const seenM = new Set();
+            for (const t of state.transactions) {
+              if (t.type === e.type && t.note && (!e.cat1 || t.cat1 === e.cat1)) {
+                const m = t.note.trim();
+                if (m && !seenM.has(m)) {
+                  seenM.add(m);
+                  recentMemos.push(m);
+                  if (recentMemos.length >= 6) break;
+                }
+              }
+            }
+          }
+
+          title = '✏️ 记一笔';
+          body = `
+            <div class="seg c3 mb10">
+              <button type="button" class="${e.type === 'expense' ? 'active exp' : ''}" onclick="APP.setEntryType('expense')">支出</button>
+              <button type="button" class="${e.type === 'income' ? 'active inc' : ''}" onclick="APP.setEntryType('income')">收入</button>
+              <button type="button" class="${e.type === 'transfer' ? 'active trf' : ''}" onclick="APP.setEntryType('transfer')">转账</button>
+            </div>
+
+            ${e.type === 'transfer' ? `
+              <div class="row mb8">
+                <div class="flex1">
+                  <label class="lbl">转出账户</label>
+                  <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                  </select>
+                </div>
+                <button type="button" class="icon-btn" style="margin-top:18px" title="互换账户" onclick="APP.swapTransferAccounts()">⇄</button>
+                <div class="flex1">
+                  <label class="lbl">转入账户</label>
+                  <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+            ` : `
+              <div class="mb8">
+                <div class="row-between mb4">
+                  <label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}</label>
+                  <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
+                </div>
+                <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
+                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                </select>
+              </div>
+            `}
+
+            <div class="amt-box mb8">
+              <span class="amt-sym ${e.type === 'expense' ? 'tx-exp' : (e.type === 'income' ? 'tx-inc' : 'tx-trf')}">${CURRENCIES[entryCur].symbol}</span>
+              <input id="entry-amt" type="number" step="0.01" min="0" inputmode="decimal" class="amt-inp"
+                placeholder="0.00" value="${esc(e.amount)}"
+                oninput="APP.onEntryAmountInput(this.value)" />
+              <span id="entry-eq" class="amt-eq">${esc(eqText)}</span>
+            </div>
+
+            ${isCrossTransfer ? `
+              <div class="card blue" style="padding:10px;margin-bottom:8px">
+                <div class="row-between mb6">
+                  <span class="b" style="font-size:12.5px;color:var(--blue-tx)">💱 跨币种转账（${fromAcc.currency} → ${toAcc.currency}）</span>
+                  <span class="xs">参考汇率 1 AUD = ${rate} CNY</span>
+                </div>
+                <div class="row">
+                  <span class="sm">转入实收 (${toAcc.currency}):</span>
+                  <input id="entry-to-amt" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm flex1 mono"
+                    placeholder="自动换算，可手改" value="${esc(e.toAmount)}"
+                    oninput="APP.setEntryField('toAmount', this.value, true)" />
+                </div>
+              </div>
+            ` : ''}
+
+            ${e.type !== 'transfer' ? `
+              <div class="mb8">
+                <div class="row-between mb4">
+                  <label class="lbl" style="margin:0">分类</label>
+                  <button type="button" class="btn xs ghost" onclick="APP.openCategoryManager('${e.type}')">⚙️ 编辑分类</button>
+                </div>
+                <div class="cat-grid">
+                  ${catList.map(c => `
+                    <button type="button" class="cat-chip ${c.name === e.cat1 ? 'active' : ''}" onclick="APP.selectEntryCat1('${esc(c.name)}')">
+                      <span>${esc(c.icon)}</span><span>${esc(c.name)}</span>
+                    </button>
+                  `).join('')}
+                </div>
+                ${(activeCat1 && activeCat1.children && activeCat1.children.length) ? `
+                  <div class="cat-grid mt6">
+                    ${activeCat1.children.map(sub => `
+                      <button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')">
+                        ${esc(sub)}
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            <div class="grid2 mb8">
+              <div>
+                <label class="lbl">时间</label>
+                <input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}"
+                  onchange="APP.setEntryField('date', this.value, true)" />
+              </div>
+              <div>
+                <label class="lbl">备注</label>
+                <input id="entry-note" type="text" class="inp sm" placeholder="例如 Costco / 房租 / 午饭..."
+                  value="${esc(e.note)}" oninput="APP.setEntryField('note', this.value, true)" />
+              </div>
+            </div>
+            ${recentMemos.length ? `
+              <div class="memo-chips mb8">
+                ${recentMemos.map(m => `<button type="button" class="memo-chip" onclick="APP.pickQuickMemo('${esc(m)}')">${esc(m)}</button>`).join('')}
+              </div>
+            ` : ''}
+
+            <div class="row mt8">
+              <button type="button" class="btn ghost" style="flex:1" onclick="APP.submitEntry(true)">再记一笔</button>
+              <button type="button" class="btn ${e.type === 'expense' ? 'exp' : (e.type === 'income' ? 'inc' : 'trf')}" style="flex:2" onclick="APP.submitEntry(false)">
+                保存${e.type === 'expense' ? '支出' : (e.type === 'income' ? '收入' : '转账')}
+              </button>
+            </div>
+          `;
+        } else if (type === 'sync') {
           const auth = getGhAuth();
           title = '☁️ GitHub 私有 Gist 云同步';
           body = `
@@ -2624,16 +2631,23 @@
           ui.showAllMonthTx = false;
           render();
         },
-        toggleEntryPanel() {
-          ui.entryOpen = !ui.entryOpen;
-          render();
+        openEntryModal(type) {
+          if (type) {
+            ui.entry.type = type;
+            ui.entry.cat1 = '';
+            ui.entry.cat2 = '';
+          }
+          ui.entry.date = toDatetimeLocal(nowDateTimeStr());
+          syncUiDefaults();
+          ui.modal = { type: 'entry', data: {} };
+          renderModal();
         },
         setEntryType(type) {
           ui.entry.type = type;
           ui.entry.cat1 = '';
           ui.entry.cat2 = '';
           ensureEntryCategory();
-          render();
+          renderModal();
         },
         setEntryField(field, val, silent = false) {
           ui.entry[field] = val;
@@ -2641,7 +2655,7 @@
             if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) {
               this.recalcCrossToAmount();
             }
-            render();
+            renderModal();
           }
         },
         recalcCrossToAmount() {
@@ -2674,24 +2688,24 @@
           ui.entry.fromAccountId = ui.entry.toAccountId;
           ui.entry.toAccountId = tmp;
           this.recalcCrossToAmount();
-          render();
+          renderModal();
         },
         selectEntryCat1(name) {
           ui.entry.cat1 = name;
           const obj = (state.categories[ui.entry.type] || []).find(c => c.name === name);
           ui.entry.cat2 = (obj && obj.children && obj.children[0]) || '';
-          render();
+          renderModal();
         },
         selectEntryCat2(name) {
           ui.entry.cat2 = name;
-          render();
+          renderModal();
         },
         pickQuickMemo(memo) {
           ui.entry.note = memo;
           const el = $('entry-note');
           if (el) el.value = memo;
         },
-        submitEntry() {
+        submitEntry(keepOpen = false) {
           const e = ui.entry;
           const amt = round2(parseFloat(e.amount));
           if (!(amt > 0)) return showToast('请输入大于 0 的金额', 'err');
@@ -2742,6 +2756,7 @@
           ui.entry.toAmount = '';
           ui.entry.note = '';
           ui.entry.date = toDatetimeLocal(nowDateTimeStr());
+          if (!keepOpen) ui.modal = null;
           saveState();
           render();
           showToast('✅ 已记账', 'ok');
@@ -2916,9 +2931,10 @@
         },
         jumpToAccountTx(id) {
           ui.tab = 'home';
-          ui.filter.accountId = id;
-          ui.filter.q = '';
+          ui.filter = { q: '', type: 'all', accountId: id, currency: 'all' };
+          ui.showAllMonthTx = false;
           render();
+          window.scrollTo(0, 0);
         },
         // FX
         saveManualFx() {
@@ -2984,6 +3000,7 @@
         },
         // Categories
         openCategoryManager(type) {
+          ui.modal = null;
           ui.catManageType = type;
           ui.tab = 'settings';
           render();
