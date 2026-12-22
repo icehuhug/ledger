@@ -2199,9 +2199,13 @@
                           </div>
                           <div class="xs mono mt4">${h.shares} 股 · 成本 ${esc(fmtMoney(h.avgCost, cur))} · 现价 ${esc(fmtMoney(h.price, cur))}${h.priceUpdatedAt ? ` (${esc(h.priceUpdatedAt.slice(5, 16))})` : ''}</div>
                         </div>
-                        <div style="text-align:right;flex-shrink:0">
-                          <div class="b mono" style="font-size:14.5px">${esc(fmtMoney(mv, cur))}</div>
-                          <div class="xs mono b ${hCls}">${esc(fmtMoney(hpl, cur, { plus: true }))} (${hpl >= 0 ? '+' : ''}${hplPct}%)</div>
+                        <div class="row" style="gap:8px;flex-shrink:0">
+                          <div style="text-align:right">
+                            <div class="b mono" style="font-size:14.5px">${esc(fmtMoney(mv, cur))}</div>
+                            <div class="xs mono b ${hCls}">${esc(fmtMoney(hpl, cur, { plus: true }))} (${hpl >= 0 ? '+' : ''}${hplPct}%)</div>
+                          </div>
+                          <button type="button" class="btn xs soft" title="加仓或减仓"
+                            onclick="event.stopPropagation();APP.openTradeModal('${esc(acc.id)}', '${esc(h.id)}')">加/减仓</button>
                         </div>
                       </div>
                     `;
@@ -2925,10 +2929,63 @@
                 <label class="lbl">当前股价 (${acc.currency}) · 可手填或稍后点「刷新美股股价」</label>
                 <input id="hold-price" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono" placeholder="留空默认等于成本价" value="${h ? h.price : ''}" />
               </div>
+              ${!h ? `
+                <label class="row" style="font-size:13px">
+                  <input id="hold-deduct-cash" type="checkbox" />
+                  <span>从「${esc(acc.name)}」可用现金扣除本次买入成本</span>
+                </label>
+              ` : ''}
               <div class="row mt6">
                 ${h ? `<button type="button" class="btn danger flex1" onclick="APP.deleteHolding('${esc(acc.id)}', '${esc(h.id)}')">删除持仓</button>` : ''}
                 <button type="button" class="btn flex1" onclick="APP.saveHolding('${esc(acc.id)}', '${esc(h ? h.id : '')}')">保存</button>
               </div>
+            </div>
+          `;
+        } else if (type === 'trade') {
+          const acc = getAccountById(data.accId);
+          const h = acc && (acc.holdings || []).find(x => x.id === data.holdingId);
+          if (!acc || !h) return;
+          const side = data.side === 'sell' ? 'sell' : 'buy';
+          const curCash = computeAccountBalances()[acc.id] || 0;
+          const defPrice = data.draftPrice !== undefined ? data.draftPrice : (h.price || h.avgCost || '');
+          const defShares = data.draftShares !== undefined ? data.draftShares : '';
+          const defFee = data.draftFee !== undefined ? data.draftFee : '0';
+          title = `${side === 'buy' ? '➕ 加仓' : '➖ 减仓'} · ${h.symbol}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div class="seg c2">
+                <button type="button" class="${side === 'buy' ? 'active inc' : ''}" onclick="APP.setTradeSide('buy')">➕ 加仓（现金 → 股票）</button>
+                <button type="button" class="${side === 'sell' ? 'active exp' : ''}" onclick="APP.setTradeSide('sell')">➖ 减仓（股票 → 现金）</button>
+              </div>
+              <div class="card soft" style="padding:10px 12px">
+                <div class="row-between xs mono">
+                  <span>当前持仓：<b>${h.shares} 股</b> · 均价 <b>${esc(fmtMoney(h.avgCost, acc.currency))}</b></span>
+                </div>
+                <div class="xs mono mt4">券商可用现金：<b>${esc(fmtMoney(curCash, acc.currency))}</b></div>
+              </div>
+              <div class="grid2">
+                <div>
+                  <label class="lbl">${side === 'buy' ? '买入股数' : `卖出股数 (最多 ${h.shares})`}</label>
+                  <input id="trade-shares" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono"
+                    placeholder="如 5" value="${esc(defShares)}" oninput="APP.updateTradePreview('${esc(acc.id)}', '${esc(h.id)}')" />
+                </div>
+                <div>
+                  <label class="lbl">成交单价 (${acc.currency})</label>
+                  <input id="trade-price" type="number" step="0.0001" min="0" inputmode="decimal" class="inp mono"
+                    placeholder="如 130.00" value="${esc(defPrice)}" oninput="APP.updateTradePreview('${esc(acc.id)}', '${esc(h.id)}')" />
+                </div>
+              </div>
+              <div>
+                <label class="lbl">手续费 (${acc.currency}，可选)</label>
+                <input id="trade-fee" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono"
+                  value="${esc(defFee)}" oninput="APP.updateTradePreview('${esc(acc.id)}', '${esc(h.id)}')" />
+              </div>
+              <div id="trade-preview" class="card blue" style="padding:9px 11px;font-size:12px;margin:0;color:var(--blue-tx)">
+                输入股数和单价后，将自动计算新持仓均价与现金余额变动。
+              </div>
+              <button type="button" class="btn full ${side === 'buy' ? 'inc' : 'exp'}" onclick="APP.executeTrade('${esc(acc.id)}', '${esc(h.id)}')">
+                确认${side === 'buy' ? '加仓（从可用现金扣除）' : '减仓（回流至可用现金）'}
+              </button>
             </div>
           `;
         } else if (type === 'brokerCash') {
@@ -3609,11 +3666,152 @@
               dayChangePct: null,
               priceUpdatedAt: priceRaw !== '' ? nowStr : '',
             });
+            const deductCash = !!($('hold-deduct-cash') && $('hold-deduct-cash').checked);
+            const buyAmt = round2(shares * avgCost);
+            if (deductCash && buyAmt > 0) {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'adjust',
+                date: nowStr,
+                cat1: '', cat2: '',
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: -buyAmt,
+                note: `建仓买入 ${sym} ${shares}股 @ ${avgCost}`,
+              });
+            }
           }
           ui.modal = null;
           saveState();
           render();
           showToast(`已保存持仓 ${sym}`, 'ok');
+        },
+        openTradeModal(accId, holdingId, side = 'buy') {
+          ui.modal = { type: 'trade', data: { accId, holdingId, side } };
+          renderModal();
+        },
+        setTradeSide(side) {
+          if (!ui.modal || ui.modal.type !== 'trade') return;
+          ui.modal.data.side = side;
+          if ($('trade-shares')) ui.modal.data.draftShares = $('trade-shares').value;
+          if ($('trade-price')) ui.modal.data.draftPrice = $('trade-price').value;
+          if ($('trade-fee')) ui.modal.data.draftFee = $('trade-fee').value;
+          renderModal();
+          this.updateTradePreview(ui.modal.data.accId, ui.modal.data.holdingId);
+        },
+        updateTradePreview(accId, holdingId) {
+          const el = $('trade-preview');
+          const acc = getAccountById(accId);
+          const h = acc && (acc.holdings || []).find(x => x.id === holdingId);
+          if (!el || !acc || !h || !ui.modal) return;
+          const side = ui.modal.data.side === 'sell' ? 'sell' : 'buy';
+          const sh = Number($('trade-shares').value) || 0;
+          const pr = Number($('trade-price').value) || 0;
+          const fee = Math.max(0, Number($('trade-fee').value) || 0);
+          if (!(sh > 0 && pr > 0)) {
+            el.textContent = '输入股数和单价后，将自动计算新持仓均价与现金余额变动。';
+            return;
+          }
+          const curCash = computeAccountBalances()[acc.id] || 0;
+          if (side === 'buy') {
+            const totalCost = round2(sh * pr + fee);
+            const newShares = Math.round((h.shares + sh) * 10000) / 10000;
+            const newAvg = Math.round(((h.shares * h.avgCost + totalCost) / newShares) * 10000) / 10000;
+            const nextCash = round2(curCash - totalCost);
+            el.innerHTML = `本次从现金扣除 <b>${esc(fmtMoney(totalCost, acc.currency))}</b> → 持仓变为 <b>${newShares} 股</b>，新均价 <b>${esc(fmtMoney(newAvg, acc.currency))}</b>，剩余现金 <b>${esc(fmtMoney(nextCash, acc.currency))}</b>${nextCash < 0 ? '（提示：当前记录现金不足，将记为负值，可稍后补记入金转账）' : ''}`;
+          } else {
+            const proceeds = round2(Math.max(0, sh * pr - fee));
+            const costSold = round2(sh * h.avgCost);
+            const realizedPL = round2(proceeds - costSold);
+            const remShares = Math.round((h.shares - sh) * 10000) / 10000;
+            const nextCash = round2(curCash + proceeds);
+            el.innerHTML = `本次回流现金 <b>${esc(fmtMoney(proceeds, acc.currency))}</b>（已实现盈亏 <b>${esc(fmtMoney(realizedPL, acc.currency, { plus: true }))}</b>）→ 剩余 <b>${Math.max(0, remShares)} 股</b>，新可用现金 <b>${esc(fmtMoney(nextCash, acc.currency))}</b>`;
+          }
+        },
+        executeTrade(accId, holdingId) {
+          const acc = getAccountById(accId);
+          const h = acc && (acc.holdings || []).find(x => x.id === holdingId);
+          if (!acc || !h || !ui.modal) return;
+          const side = ui.modal.data.side === 'sell' ? 'sell' : 'buy';
+          const sh = Number($('trade-shares').value);
+          const pr = Number($('trade-price').value);
+          const fee = Math.max(0, Number($('trade-fee').value) || 0);
+          if (!(sh > 0) || Number.isNaN(sh)) return showToast('请输入大于 0 的股数', 'err');
+          if (!(pr > 0) || Number.isNaN(pr)) return showToast('请输入大于 0 的成交单价', 'err');
+          const nowStr = nowDateTimeStr();
+
+          if (side === 'buy') {
+            const totalCost = round2(sh * pr + fee);
+            const newShares = Math.round((h.shares + sh) * 10000) / 10000;
+            h.avgCost = Math.round(((h.shares * h.avgCost + totalCost) / newShares) * 10000) / 10000;
+            h.shares = newShares;
+            if (!(h.price > 0)) h.price = pr;
+            state.transactions.unshift({
+              id: uid('tx'),
+              type: 'adjust',
+              date: nowStr,
+              cat1: '', cat2: '',
+              accountId: acc.id,
+              currency: acc.currency,
+              amount: -totalCost,
+              note: `加仓 ${h.symbol} +${sh}股 @ ${pr}${fee > 0 ? ` (费${fee})` : ''}`,
+            });
+            ui.modal = null;
+            saveState();
+            render();
+            showToast(`✅ 已加仓 ${h.symbol} +${sh}股，扣除现金 ${fmtMoney(totalCost, acc.currency)}`, 'ok');
+          } else {
+            if (sh > h.shares + 1e-6) return showToast(`卖出股数不能超过当前持仓 (${h.shares} 股)`, 'err');
+            const proceeds = round2(Math.max(0, sh * pr - fee));
+            const costSold = round2(sh * h.avgCost);
+            const realizedPL = round2(proceeds - costSold);
+            const remShares = Math.round((h.shares - sh) * 10000) / 10000;
+            if (remShares <= 1e-6) {
+              acc.holdings = acc.holdings.filter(x => x.id !== holdingId);
+            } else {
+              h.shares = remShares;
+            }
+            if (realizedPL > 0) {
+              if (costSold > 0) {
+                state.transactions.unshift({
+                  id: uid('tx'),
+                  type: 'adjust',
+                  date: nowStr,
+                  cat1: '', cat2: '',
+                  accountId: acc.id,
+                  currency: acc.currency,
+                  amount: costSold,
+                  note: `减仓 ${h.symbol} -${sh}股 回收本金`,
+                });
+              }
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'income',
+                date: nowStr,
+                cat1: '其他收入',
+                cat2: '理财收入',
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: realizedPL,
+                note: `减仓 ${h.symbol} -${sh}股 @ ${pr} 实现收益`,
+              });
+            } else {
+              state.transactions.unshift({
+                id: uid('tx'),
+                type: 'adjust',
+                date: nowStr,
+                cat1: '', cat2: '',
+                accountId: acc.id,
+                currency: acc.currency,
+                amount: proceeds,
+                note: `减仓 ${h.symbol} -${sh}股 @ ${pr}${realizedPL < 0 ? ` (盈亏 ${realizedPL})` : ''}`,
+              });
+            }
+            ui.modal = null;
+            saveState();
+            render();
+            showToast(`✅ 已减仓 ${h.symbol} -${sh}股，回流现金 ${fmtMoney(proceeds, acc.currency)}`, 'ok');
+          }
         },
         deleteHolding(accId, holdingId) {
           const acc = getAccountById(accId);

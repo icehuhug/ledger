@@ -518,3 +518,76 @@ test('14. US Stock holdings account calculates live quotes via Finnhub, isolates
     app.close();
   }
 });
+
+test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> sell shares (减仓) conserves cost & P/L', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const audBank = T.state.accounts.find(a => a.currency === 'AUD');
+    T.state.fx.audToUsd = 0.5; // 1 AUD = 0.5 USD
+
+    // Seed AUD bank with 4000 AUD
+    T.state.transactions.push({ id: 'b0', type: 'adjust', date: '2026-12-01 00:00:00', accountId: audBank.id, currency: 'AUD', amount: 4000, note: 'init' });
+
+    // Create USD brokerage account (holdings mode, 0 initial cash)
+    APP.openInvestAccountModal();
+    $('acc-name').value = 'IBKR';
+    $('acc-cur').value = 'USD';
+    $('acc-grp').value = 'invest';
+    $('acc-invest-mode').value = 'holdings';
+    $('acc-bal').value = '0';
+    APP.saveAccount('');
+    const ibkr = T.state.accounts.find(a => a.name === 'IBKR');
+
+    // Step 1: Transfer 4000 AUD -> IBKR (USD) => lands as $2000 USD cash!
+    APP.openEntryModal('transfer');
+    APP.setEntryField('fromAccountId', audBank.id);
+    APP.setEntryField('toAccountId', ibkr.id);
+    APP.onEntryAmountInput('4000');
+    APP.submitEntry(false);
+    assert.equal(T.computeAccountBalances()[ibkr.id], 2000);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2000);
+
+    // Step 2: Open new holding (10 NVDA @ $100) deducting from cash
+    APP.openHoldingModal(ibkr.id, null);
+    $('hold-sym').value = 'NVDA';
+    $('hold-shares').value = '10';
+    $('hold-cost').value = '100';
+    $('hold-price').value = '130';
+    $('hold-deduct-cash').checked = true;
+    APP.saveHolding(ibkr.id, '');
+    assert.equal(T.computeAccountBalances()[ibkr.id], 1000); // $2000 - $1000
+    assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2000);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2300); // $1000 cash + 10*$130
+    assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 300);
+
+    // Step 3: Buy more shares (加仓 5 NVDA @ $130 = $650 from cash)
+    const nvda = ibkr.holdings[0];
+    APP.openTradeModal(ibkr.id, nvda.id, 'buy');
+    $('trade-shares').value = '5';
+    $('trade-price').value = '130';
+    $('trade-fee').value = '0';
+    APP.executeTrade(ibkr.id, nvda.id);
+    assert.equal(nvda.shares, 15);
+    assert.equal(nvda.avgCost, 110); // (1000 + 650) / 15 = 110
+    assert.equal(T.computeAccountBalances()[ibkr.id], 350); // $1000 - $650
+    // Conservation check: totalCost still $2000, totalValue still $2300, totalPL still +$300!
+    assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2000);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2300);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 300);
+
+    // Step 4: Sell 5 shares @ $130 -> returns $550 cost + $100 realized profit to cash!
+    APP.openTradeModal(ibkr.id, nvda.id, 'sell');
+    $('trade-shares').value = '5';
+    $('trade-price').value = '130';
+    $('trade-fee').value = '0';
+    APP.executeTrade(ibkr.id, nvda.id);
+    assert.equal(nvda.shares, 10);
+    assert.equal(T.computeAccountBalances()[ibkr.id], 1000); // $350 + $650
+    assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2000);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2300);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 300); // $200 unrealized + $100 realized
+  } finally {
+    app.close();
+  }
+});
