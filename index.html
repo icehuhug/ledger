@@ -2169,6 +2169,17 @@
                     </div>
                   </div>
 
+                  <div class="hold-item" style="background:#fcfbf8" onclick="APP.openBrokerCashModal('${esc(acc.id)}')">
+                    <div class="flex1">
+                      <div class="b" style="font-size:13px">💵 账户可用现金</div>
+                      <div class="xs mt4">点击直接填写或修改券商账户内的未买股现金</div>
+                    </div>
+                    <div class="row" style="gap:6px;flex-shrink:0">
+                      <span class="b mono" style="font-size:14.5px">${esc(fmtMoney(d.cash, cur))}</span>
+                      <span class="xs">✏️</span>
+                    </div>
+                  </div>
+
                   ${!holdings.length ? `
                     <div class="empty sm" style="padding:18px 12px">暂无持仓股票，点下方「＋ 添加持仓」录入股票代码（如 NVDA、VOO、QQQ）与股数。</div>
                   ` : holdings.map(h => {
@@ -2859,7 +2870,7 @@
               ${curGrp === 'invest' ? `
                 <div>
                   <label class="lbl">投资估值模式</label>
-                  <select id="acc-invest-mode" class="sel">
+                  <select id="acc-invest-mode" class="sel" onchange="APP.onAccountGroupChange($('acc-grp').value)">
                     <option value="manual" ${curMode === 'manual' ? 'selected' : ''}>📝 手动更新市值（适合理财 / 国债 / 定存 / 国内基金）</option>
                     <option value="holdings" ${curMode === 'holdings' ? 'selected' : ''}>📈 持仓自动报价（适合美股 / ETF 券商账户）</option>
                   </select>
@@ -2917,6 +2928,25 @@
                 ${h ? `<button type="button" class="btn danger flex1" onclick="APP.deleteHolding('${esc(acc.id)}', '${esc(h.id)}')">删除持仓</button>` : ''}
                 <button type="button" class="btn flex1" onclick="APP.saveHolding('${esc(acc.id)}', '${esc(h ? h.id : '')}')">保存</button>
               </div>
+            </div>
+          `;
+        } else if (type === 'brokerCash') {
+          const acc = getAccountById(data.accId);
+          if (!acc) return;
+          const curCash = computeAccountBalances()[acc.id] || 0;
+          title = `💵 券商可用现金 · ${acc.name}`;
+          body = `
+            <div class="col" style="gap:10px">
+              <div class="card soft">
+                <div class="sm">当前记录可用现金 (${acc.currency})</div>
+                <div class="h2 mono mt4">${esc(fmtMoney(curCash, acc.currency))}</div>
+              </div>
+              <div>
+                <label class="lbl">输入当前实际可用现金余额 (${acc.currency})</label>
+                <input id="broker-cash-inp" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${curCash}" />
+                <div class="xs mt4">此现金会自动与持仓市值相加，计入该投资账户总资产与净资产。</div>
+              </div>
+              <button type="button" class="btn full" onclick="APP.saveBrokerCash('${esc(acc.id)}')">保存现金余额</button>
             </div>
           `;
         } else if (type === 'valuation') {
@@ -3569,6 +3599,34 @@
           saveState();
           render();
           showToast('已删除持仓', 'ok');
+        },
+        openBrokerCashModal(accId) {
+          ui.modal = { type: 'brokerCash', data: { accId } };
+          renderModal();
+        },
+        saveBrokerCash(accId) {
+          const acc = getAccountById(accId);
+          if (!acc) return;
+          const target = round2(parseFloat($('broker-cash-inp').value));
+          if (Number.isNaN(target)) return showToast('请输入有效金额', 'err');
+          const curCash = computeAccountBalances()[acc.id] || 0;
+          const delta = round2(target - curCash);
+          if (delta !== 0) {
+            state.transactions.unshift({
+              id: uid('tx'),
+              type: 'adjust',
+              date: nowDateTimeStr(),
+              cat1: '', cat2: '',
+              accountId: acc.id,
+              currency: acc.currency,
+              amount: delta,
+              note: '更新券商可用现金',
+            });
+          }
+          ui.modal = null;
+          saveState();
+          render();
+          showToast(`已更新「${acc.name}」可用现金为 ${fmtMoney(target, acc.currency)}`, 'ok');
         },
         openValuationModal(accId) {
           ui.modal = { type: 'valuation', data: { accId } };

@@ -489,6 +489,12 @@ test('14. US Stock holdings account calculates live quotes via Finnhub, isolates
     assert.equal(rIbkr.holdings.length, 2);
     assert.equal(rIbkr.holdings[0].price, 150);
 
+    // Update brokerage cash via dedicated quick cash modal (+$300 -> $500 cash total)
+    APP.openBrokerCashModal(ibkr.id);
+    $('broker-cash-inp').value = '500';
+    APP.saveBrokerCash(ibkr.id);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 3100); // $500 cash + $2600 holdings
+
     // Render Investments tab without errors
     APP.setTab('investments');
     assert.equal(app.errors.length, 0);
