@@ -975,14 +975,6 @@
         };
       }
 
-      function getHistoricalMortgageExpenses(currency) {
-        return state.transactions.filter(t =>
-          t.type === 'expense' &&
-          (!currency || t.currency === currency) &&
-          (t.cat2 === '房贷' || /房贷/.test(t.note || ''))
-        ).sort((a, b) => String(b.date).localeCompare(String(a.date)));
-      }
-
       function getAccountDisplayValue(acc, balances) {
         const book = (balances && balances[acc.id]) || 0;
         if (acc.group !== 'invest') return book;
@@ -2253,7 +2245,6 @@
 
             if (d.mode === 'property') {
               const ps = d.propStats;
-              const migCands = getHistoricalMortgageExpenses(cur);
               const appCls = ps.appreciation > 0.004 ? 'tx-inc' : (ps.appreciation < -0.004 ? 'tx-exp' : 'tx-mut');
               return `
                 <div class="card" style="padding:12px 14px">
@@ -2301,7 +2292,6 @@
                   <div class="row wrap mt10" style="gap:6px">
                     <button type="button" class="btn xs" onclick="APP.openMortgagePayModal('${esc(acc.id)}')">💸 记还贷</button>
                     <button type="button" class="btn xs soft" onclick="APP.openPropertyValModal('${esc(acc.id)}')">📊 更新估值/房贷</button>
-                    ${migCands.length ? `<button type="button" class="btn xs ghost" onclick="APP.openMigrateMortgageModal('${esc(acc.id)}')">🔄 迁历史房贷 (${migCands.length})</button>` : ''}
                     <button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 流水</button>
                   </div>
                 </div>
@@ -3301,38 +3291,6 @@
               <button type="button" class="btn full" onclick="APP.executeMortgagePay('${esc(acc.id)}')">确认还贷</button>
             </div>
           `;
-        } else if (type === 'migrateMortgage') {
-          const acc = getAccountById(data.accId);
-          if (!acc) return;
-          const cands = getHistoricalMortgageExpenses(acc.currency);
-          title = `🔄 迁移历史房贷记录 · ${acc.name}`;
-          body = `
-            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">
-              勾选你希望<b>不再计入日常支出</b>的历史房贷记录，一键转为「转账还贷」：<br/>
-              • 原付款银行卡余额<b>完全不变</b><br/>
-              • 你设定的今日剩余房贷<b>保持不变</b><br/>
-              • 历史月度/年度支出报表会自动剔除这些还贷额
-            </div>
-            ${!cands.length ? '<div class="empty sm">没有待迁移的历史房贷支出记录</div>' : `
-              <div class="col" style="gap:6px;max-height:260px;overflow-y:auto;margin:8px 0">
-                ${cands.map(t => {
-                  const pAcc = getAccountById(t.accountId);
-                  const isLikelyNotPrincipal = /翻译|利息/.test(t.note || '');
-                  return `
-                    <label class="row" style="padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:#faf9f5;cursor:pointer">
-                      <input type="checkbox" class="mig-mort-cb" value="${esc(t.id)}" ${isLikelyNotPrincipal ? '' : 'checked'} />
-                      <div class="flex1">
-                        <div class="b" style="font-size:12.5px">${esc(dateOnly(t.date))} · ${esc(pAcc ? pAcc.name : '账户')}</div>
-                        <div class="xs">${esc(t.cat1)}/${esc(t.cat2)}${t.note ? ' · ' + esc(t.note) : ''}</div>
-                      </div>
-                      <span class="b mono tx-exp">${esc(fmtMoney(t.amount, t.currency))}</span>
-                    </label>
-                  `;
-                }).join('')}
-              </div>
-              <button type="button" class="btn full" onclick="APP.executeMigrateMortgage('${esc(acc.id)}')">确认转为转账还贷（移出支出报表）</button>
-            `}
-          `;
         } else if (type === 'valuation') {
           const acc = getAccountById(data.accId);
           if (!acc) return;
@@ -4056,40 +4014,6 @@
           saveState();
           render();
           showToast(`✅ 已记还贷（本金 ${fmtMoney(prin, acc.currency)}${intr > 0 ? `，利息 ${fmtMoney(intr, acc.currency)}` : ''}）`, 'ok');
-        },
-        openMigrateMortgageModal(accId) {
-          ui.modal = { type: 'migrateMortgage', data: { accId } };
-          renderModal();
-        },
-        executeMigrateMortgage(accId) {
-          const acc = getAccountById(accId);
-          if (!acc) return;
-          const checked = Array.from(document.querySelectorAll('.mig-mort-cb:checked')).map(el => el.value);
-          if (!checked.length) return showToast('请至少勾选一条记录', 'err');
-          const idSet = new Set(checked);
-          let migratedSum = 0;
-          let count = 0;
-          state.transactions.forEach(t => {
-            if (!idSet.has(t.id) || t.type !== 'expense') return;
-            const fromId = t.accountId;
-            t.type = 'transfer';
-            t.fromAccountId = fromId;
-            t.toAccountId = acc.id;
-            t.accountId = '';
-            t.cat1 = '';
-            t.cat2 = '';
-            t.toCurrency = acc.currency;
-            t.toAmount = t.amount;
-            t.note = t.note ? `还房贷(${t.note})` : '还房贷';
-            migratedSum = round2(migratedSum + t.amount);
-            count++;
-          });
-          // Shift mortgageBase by migratedSum so today's remaining mortgage stays exactly as configured!
-          acc.mortgageBase = round2((acc.mortgageBase || 0) + migratedSum);
-          ui.modal = null;
-          saveState();
-          render();
-          showToast(`✅ 已将 ${count} 笔历史房贷转为转账还贷（已移出支出报表）`, 'ok');
         },
         openHoldingModal(accId, holdingId) {
           ui.modal = { type: 'holding', data: { accId, holdingId } };

@@ -592,22 +592,20 @@ test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> 
   }
 });
 
-test('16. Property investment: equity, mortgage principal (non-expense), historical migration, and include-property toggle', async () => {
+test('16. Property investment: equity, mortgage principal (non-expense), pre-ledger totals, and include-property toggle', async () => {
   const app = await loadApp();
   try {
     const { T, APP, $ } = app;
     const cnyBank = T.state.accounts.find(a => a.currency === 'CNY');
     T.state.baseCurrency = 'CNY';
 
-    // Historical bank seed + 2 historical mortgage expenses + 1 unrelated note under 房贷
+    // Historical bank seed + rental income
     T.state.transactions = [
-      { id: 'c0', type: 'adjust',  date: '2025-10-01 00:00:00', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '' },
-      { id: 'm1', type: 'expense', date: '2026-01-02 10:00:00', cat1: '居家生活', cat2: '房贷', accountId: cnyBank.id, currency: 'CNY', amount: 5000, note: '' },
-      { id: 'm2', type: 'expense', date: '2026-02-02 10:00:00', cat1: '居家生活', cat2: '房贷', accountId: cnyBank.id, currency: 'CNY', amount: 200, note: 'Natti翻译' },
-      { id: 'r1', type: 'income',  date: '2026-09-27 10:00:00', cat1: '职业收入', cat2: '经营所得', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '房租' },
+      { id: 'c0', type: 'adjust', date: '2025-10-01 00:00:00', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '' },
+      { id: 'r1', type: 'income', date: '2026-09-27 10:00:00', cat1: '职业收入', cat2: '经营所得', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '房租' },
     ];
-    const bankBalBefore = T.computeAccountBalances()[cnyBank.id]; // 20000 - 5200 + 20000 = 34800
-    assert.equal(bankBalBefore, 34800);
+    const bankBalBefore = T.computeAccountBalances()[cnyBank.id]; // 20000 + 20000 = 40000
+    assert.equal(bankBalBefore, 40000);
 
     // Create property account: value 3,000,000 CNY, remaining mortgage 800,000 CNY, purchase 2,800,000
     APP.openInvestAccountModal();
@@ -624,17 +622,17 @@ test('16. Property investment: equity, mortgage principal (non-expense), histori
     APP.saveAccount('');
     const prop = T.state.accounts.find(a => a.name === '国内房产');
     assert.equal(prop.investMode, 'property');
-    // Historical paid principal/interest must NOT change bank balance or Net Worth!
-    assert.equal(T.computeAccountBalances()[cnyBank.id], 34800);
+    // Pre-ledger paid principal/interest must NOT change bank balance or Net Worth!
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 40000);
     assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidPrincipalTotal, 400000);
-    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidInterestTotal, 255000); // 250000 + m1(5000) before migration
+    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidInterestTotal, 250000);
 
-    // Net worth with property: 34800 + (3000000 - 800000) = 2,234,800; without property: 34,800
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2234800);
+    // Net worth with property: 40000 + (3000000 - 800000) = 2,240,000; without property: 40,000
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2240000);
     APP.toggleIncludeProperty();
-    assert.equal(T.computeNetWorth('CNY').netWorth, 34800);
+    assert.equal(T.computeNetWorth('CNY').netWorth, 40000);
     APP.toggleIncludeProperty();
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2234800);
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2240000);
 
     // Pay mortgage: 4000 principal (NOT expense) + 1000 interest (expense) from cnyBank
     APP.openMortgagePayModal(prop.id);
@@ -643,22 +641,12 @@ test('16. Property investment: equity, mortgage principal (non-expense), histori
     $('mpay-int').value = '1000';
     APP.executeMortgagePay(prop.id);
 
-    assert.equal(T.computeAccountBalances()[cnyBank.id], 29800); // 34800 - 5000
-    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).mortgage, 796000); // 800000 - 4000
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2233800); // Only decreased by 1000 interest!
-
-    // Migrate historical mortgage expense m1 (NOT m2 Natti翻译 which is auto-unchecked!)
-    APP.openMigrateMortgageModal(prop.id);
-    APP.executeMigrateMortgage(prop.id);
-
-    // Bank balance unchanged (29800), remaining mortgage unchanged (796000), m1 converted to transfer!
-    assert.equal(T.computeAccountBalances()[cnyBank.id], 29800);
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 35000); // 40000 - 5000
     const finalPs = T.getPropertyStats(prop, T.computeAccountBalances());
-    assert.equal(finalPs.mortgage, 796000);
-    assert.equal(finalPs.paidPrincipalTotal, 409000); // 400000 init + 4000 new + 5000 migrated
-    assert.equal(finalPs.paidInterestTotal, 251000);  // 250000 init + 1000 new interest (m1 moved out of expense!)
-    assert.equal(T.state.transactions.find(t => t.id === 'm1').type, 'transfer');
-    assert.equal(T.state.transactions.find(t => t.id === 'm2').type, 'expense');
+    assert.equal(finalPs.mortgage, 796000); // 800000 - 4000
+    assert.equal(finalPs.paidPrincipalTotal, 404000); // 400000 init + 4000 new
+    assert.equal(finalPs.paidInterestTotal, 251000);  // 250000 init + 1000 new interest
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2239000); // Only decreased by 1000 interest!
 
     // Render Investments & Accounts tabs cleanly
     APP.setTab('investments');
