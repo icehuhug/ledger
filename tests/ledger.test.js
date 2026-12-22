@@ -619,9 +619,15 @@ test('16. Property investment: equity, mortgage principal (non-expense), histori
     $('acc-prop-val').value = '3000000';
     $('acc-prop-mort').value = '800000';
     $('acc-prop-cost').value = '2800000';
+    $('acc-prop-prin').value = '400000';
+    $('acc-prop-intr').value = '250000';
     APP.saveAccount('');
     const prop = T.state.accounts.find(a => a.name === '国内房产');
     assert.equal(prop.investMode, 'property');
+    // Historical paid principal/interest must NOT change bank balance or Net Worth!
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 34800);
+    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidPrincipalTotal, 400000);
+    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidInterestTotal, 255000); // 250000 + m1(5000) before migration
 
     // Net worth with property: 34800 + (3000000 - 800000) = 2,234,800; without property: 34,800
     assert.equal(T.computeNetWorth('CNY').netWorth, 2234800);
@@ -647,7 +653,10 @@ test('16. Property investment: equity, mortgage principal (non-expense), histori
 
     // Bank balance unchanged (29800), remaining mortgage unchanged (796000), m1 converted to transfer!
     assert.equal(T.computeAccountBalances()[cnyBank.id], 29800);
-    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).mortgage, 796000);
+    const finalPs = T.getPropertyStats(prop, T.computeAccountBalances());
+    assert.equal(finalPs.mortgage, 796000);
+    assert.equal(finalPs.paidPrincipalTotal, 409000); // 400000 init + 4000 new + 5000 migrated
+    assert.equal(finalPs.paidInterestTotal, 251000);  // 250000 init + 1000 new interest (m1 moved out of expense!)
     assert.equal(T.state.transactions.find(t => t.id === 'm1').type, 'transfer');
     assert.equal(T.state.transactions.find(t => t.id === 'm2').type, 'expense');
 
