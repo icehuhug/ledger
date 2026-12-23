@@ -488,7 +488,7 @@
       // =====================================================================
       // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
       // =====================================================================
-      const APP_VERSION        = '2026.12.23-r2';
+      const APP_VERSION        = '2026.12.23-r3';
       const STORAGE_KEY        = 'simple_ledger_pwa_v1';
       const TOKEN_KEY          = 'simple_ledger_gh_token';
       const GIST_KEY           = 'simple_ledger_gh_gist_id';
@@ -789,6 +789,7 @@
           version: 1,
           baseCurrency: 'AUD',
           includePropertyInTotals: true,
+          taxOffsetIncome: true,
           fx: {
             audToCny: 4.69,
             audToUsd: 0.65,
@@ -816,6 +817,7 @@
           version: 1,
           baseCurrency: normCurrency(raw.baseCurrency),
           includePropertyInTotals: raw.includePropertyInTotals !== false,
+          taxOffsetIncome: raw.taxOffsetIncome !== false,
           fx: {
             audToCny: Number(raw.fx && raw.fx.audToCny) > 0 ? Math.round(Number(raw.fx.audToCny) * 10000) / 10000 : 4.69,
             audToUsd: Number(raw.fx && raw.fx.audToUsd) > 0 ? Math.round(Number(raw.fx.audToUsd) * 10000) / 10000 : 0.65,
@@ -999,6 +1001,7 @@
           version: 1,
           baseCurrency: useLocalSettings ? local.baseCurrency : remote.baseCurrency,
           includePropertyInTotals: useLocalSettings ? local.includePropertyInTotals : remote.includePropertyInTotals,
+          taxOffsetIncome: useLocalSettings ? local.taxOffsetIncome : remote.taxOffsetIncome,
           fx: pickNewer(lMeta.fxUpdatedAt || 0, rMeta.fxUpdatedAt || 0, local.fx, remote.fx),
           accounts: mergedAccs.length ? mergedAccs : local.accounts,
           categories: pickNewer(lMeta.categoriesUpdatedAt || 0, rMeta.categoriesUpdatedAt || 0, local.categories, remote.categories),
@@ -1365,19 +1368,35 @@
         return `${key}年`;
       }
 
-      function summarizeTransactions(txs, targetCur, fx = state.fx) {
-        let income = 0, expense = 0;
+      function isTaxOffsetTx(t) {
+        return Boolean(t && t.type === 'expense' && (t.cat2 === '补税' || t.cat1 === '补税'));
+      }
+
+      function hasAnyTaxOffsetTx() {
+        return state.transactions.some(isTaxOffsetTx);
+      }
+
+      function summarizeTransactions(txs, targetCur, fx = state.fx, useTaxOffset = (state.taxOffsetIncome !== false)) {
+        let grossIncome = 0, income = 0, expense = 0, taxOffset = 0;
         let audInc = 0, audExp = 0, cnyInc = 0, cnyExp = 0, usdInc = 0, usdExp = 0;
-        let incCount = 0, expCount = 0;
+        let incCount = 0, expCount = 0, taxCount = 0;
         for (const t of txs) {
           if (t.type !== 'income' && t.type !== 'expense') continue;
           const amt = Number(t.amount) || 0;
           const conv = convertAmount(amt, t.currency, targetCur, fx);
           if (t.type === 'income') {
+            grossIncome += conv;
             income += conv; incCount++;
             if (t.currency === 'AUD') audInc += amt;
             else if (t.currency === 'CNY') cnyInc += amt;
             else if (t.currency === 'USD') usdInc += amt;
+          } else if (useTaxOffset && isTaxOffsetTx(t)) {
+            taxOffset += conv;
+            income -= conv;
+            taxCount++;
+            if (t.currency === 'AUD') audInc -= amt;
+            else if (t.currency === 'CNY') cnyInc -= amt;
+            else if (t.currency === 'USD') usdInc -= amt;
           } else {
             expense += conv; expCount++;
             if (t.currency === 'AUD') audExp += amt;
@@ -1387,6 +1406,9 @@
         }
         return {
           income: round2(income),
+          grossIncome: round2(grossIncome),
+          taxOffset: round2(taxOffset),
+          taxCount,
           expense: round2(expense),
           net: round2(income - expense),
           savingsRate: income > 0 ? round2(((income - expense) / income) * 100) : 0,
@@ -1397,11 +1419,12 @@
         };
       }
 
-      function buildCategoryBreakdown(txs, type, targetCur, fx = state.fx) {
+      function buildCategoryBreakdown(txs, type, targetCur, fx = state.fx, useTaxOffset = (state.taxOffsetIncome !== false)) {
         const map = {};
         let total = 0;
         for (const t of txs) {
           if (t.type !== type) continue;
+          if (type === 'expense' && useTaxOffset && isTaxOffsetTx(t)) continue;
           const conv = convertAmount(t.amount, t.currency, targetCur, fx);
           total += conv;
           const c1 = t.cat1 || '未分类';
@@ -1915,9 +1938,9 @@
         const plotH = H - padT - padB;
 
         const maxVal = Math.max(10, ...series.map(s => {
-          if (mode === 'expense') return s.expense;
-          if (mode === 'income') return s.income;
-          return Math.max(s.income, s.expense);
+          if (mode === 'expense') return Math.max(0, s.expense);
+          if (mode === 'income') return Math.max(0, s.income);
+          return Math.max(0, s.income, s.expense);
         }));
 
         // Gridlines (4 levels)
@@ -1938,8 +1961,8 @@
           const cx = padL + idx * slotW + slotW / 2;
           if (mode === 'summary') {
             const bw = Math.min(18, slotW * 0.32);
-            const hInc = (s.income / maxVal) * plotH;
-            const hExp = (s.expense / maxVal) * plotH;
+            const hInc = (Math.max(0, s.income) / maxVal) * plotH;
+            const hExp = (Math.max(0, s.expense) / maxVal) * plotH;
             const yInc = padT + plotH - hInc;
             const yExp = padT + plotH - hExp;
             bars += `<rect x="${(cx - bw - 1.5).toFixed(1)}" y="${yInc.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, hInc).toFixed(1)}" rx="3" fill="#2f6346" opacity="0.9"><title>${esc(s.label)} 收入: ${esc(fmtMoney(s.income, targetCur))}</title></rect>`;
@@ -1950,7 +1973,7 @@
             const val = mode === 'income' ? s.income : s.expense;
             const color = mode === 'income' ? '#2f6346' : '#e06d53';
             const bw = Math.min(30, slotW * 0.56);
-            const h = (val / maxVal) * plotH;
+            const h = (Math.max(0, val) / maxVal) * plotH;
             const y = padT + plotH - h;
             const opacity = s.isCurrent ? '1' : '0.78';
             bars += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h).toFixed(1)}" rx="4" fill="${color}" opacity="${opacity}"><title>${esc(s.label)}: ${esc(fmtMoney(val, targetCur))}</title></rect>`;
@@ -2050,9 +2073,13 @@
           // Valuation-update records NEVER appear in Home feed or report drilldowns — only inside an account's own detail view!
           if (!selectedAcc && t.type === 'valuation') return false;
           if (drill) {
-            if (t.type !== drill.type) return false;
-            if ((t.cat1 || '未分类') !== drill.cat1) return false;
-            if ((t.cat2 || '未细分') !== drill.cat2) return false;
+            if (drill.isTaxDrill) {
+              if (!isTaxOffsetTx(t)) return false;
+            } else {
+              if (t.type !== drill.type) return false;
+              if ((t.cat1 || '未分类') !== drill.cat1) return false;
+              if ((t.cat2 || '未细分') !== drill.cat2) return false;
+            }
           }
           if (f.type !== 'all' && t.type !== f.type) return false;
           if (f.currency !== 'all' && t.currency !== f.currency) return false;
@@ -2073,7 +2100,7 @@
 
         const runningMap = selectedAcc ? computeAccountRunningBalances(selectedAcc.id) : null;
         const drillCur = drill ? (drill.currency === 'ALL' ? base : drill.currency) : base;
-        const drillSum = drill ? summarizeTransactions(filtered, drillCur, fx) : null;
+        const drillSum = drill ? summarizeTransactions(filtered, drillCur, fx, false) : null;
         const isDetailMode = Boolean(f.detailMode || drill);
         const returnLabel = f.returnTab === 'reports' || drill
           ? '返回报表'
@@ -2099,15 +2126,22 @@
           ${!isDetailMode ? `
             <!-- Monthly Summary Hero -->
             <div class="card hero">
-              <div class="row-between">
+              <div class="row-between wrap">
                 <div class="stepper">
                   <button type="button" onclick="APP.shiftHomeMonth(-1)" aria-label="上月">‹</button>
                   <span class="stepper-lbl">${esc(formatPeriodLabel('month', ui.homeMonth))}</span>
                   <button type="button" onclick="APP.shiftHomeMonth(1)" aria-label="下月">›</button>
                 </div>
-                <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
-                  主币种: ${base} ⇄
-                </button>
+                <div class="row" style="gap:6px">
+                  ${hasAnyTaxOffsetTx() ? `
+                    <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleTaxOffset()">
+                      ${state.taxOffsetIncome !== false ? '🧾 补税抵收入 ✓' : '🧾 补税算支出'}
+                    </button>
+                  ` : ''}
+                  <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                    主币种: ${base} ⇄
+                  </button>
+                </div>
               </div>
               <div class="mt10">
                 <div class="row-between">
@@ -2117,6 +2151,9 @@
                 <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
                 ${expBreakParts.length > 1 ? `
                   <div class="muted-hero mt4 mono">原币明细：${esc(expBreakParts.join(' · '))}</div>
+                ` : ''}
+                ${(state.taxOffsetIncome !== false && mSum.taxCount > 0) ? `
+                  <div class="muted-hero mt4 mono">本月收入已抵减补税 -${esc(fmtMoney(mSum.taxOffset, base))} (${mSum.taxCount} 笔)</div>
                 ` : ''}
               </div>
               <div class="hero-grid">
@@ -2812,10 +2849,12 @@
         const pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
         const prevKey = shiftPeriod(r.granularity, pKey, -1);
 
+        const useTaxOffset = state.taxOffsetIncome !== false;
+        const hasTax = hasAnyTaxOffsetTx();
         const curTxs = filterTransactionsForPeriod(r.granularity, pKey, r.currency);
         const prevTxs = filterTransactionsForPeriod(r.granularity, prevKey, r.currency);
-        const curSum = summarizeTransactions(curTxs, targetCur, fx);
-        const prevSum = summarizeTransactions(prevTxs, targetCur, fx);
+        const curSum = summarizeTransactions(curTxs, targetCur, fx, useTaxOffset);
+        const prevSum = summarizeTransactions(prevTxs, targetCur, fx, useTaxOffset);
 
         const pctDiff = (cur, prev) => {
           if (!prev) return null;
@@ -2826,11 +2865,11 @@
 
         const series = buildTrendSeries(r.granularity, pKey, r.currency, targetCur);
         const activeBreakdownType = r.mode === 'income' ? 'income' : 'expense';
-        const breakdown = buildCategoryBreakdown(curTxs, activeBreakdownType, targetCur, fx);
+        const breakdown = buildCategoryBreakdown(curTxs, activeBreakdownType, targetCur, fx, useTaxOffset);
 
         // Top 5 biggest transactions
         const topTx = curTxs
-          .filter(t => t.type === activeBreakdownType)
+          .filter(t => t.type === activeBreakdownType && !(activeBreakdownType === 'expense' && useTaxOffset && isTaxOffsetTx(t)))
           .map(t => ({ ...t, convAmt: convertAmount(t.amount, t.currency, targetCur, fx) }))
           .sort((a, b) => b.convAmt - a.convAmt)
           .slice(0, 5);
@@ -2839,9 +2878,9 @@
         const audV = r.mode === 'income' ? curSum.audInc : curSum.audExp;
         const cnyV = r.mode === 'income' ? curSum.cnyInc : curSum.cnyExp;
         const usdV = r.mode === 'income' ? curSum.usdInc : curSum.usdExp;
-        if (audV > 0) origParts.push('AUD ' + fmtMoney(audV, 'AUD'));
-        if (cnyV > 0) origParts.push('CNY ' + fmtMoney(cnyV, 'CNY'));
-        if (usdV > 0) origParts.push('USD ' + fmtMoney(usdV, 'USD'));
+        if (Math.abs(audV) > 0.004) origParts.push('AUD ' + fmtMoney(audV, 'AUD'));
+        if (Math.abs(cnyV) > 0.004) origParts.push('CNY ' + fmtMoney(cnyV, 'CNY'));
+        if (Math.abs(usdV) > 0.004) origParts.push('USD ' + fmtMoney(usdV, 'USD'));
 
         return `
           <!-- Controls Card -->
@@ -2869,6 +2908,14 @@
               <button type="button" class="${r.mode === 'income' ? 'active inc' : ''}" onclick="APP.setReportMode('income')">收入报表</button>
               <button type="button" class="${r.mode === 'summary' ? 'active' : ''}" onclick="APP.setReportMode('summary')">收支报表</button>
             </div>
+            ${hasTax ? `
+              <div class="row-between mt8" style="padding-top:8px;border-top:1px solid var(--border)">
+                <span class="xs">${useTaxOffset ? '补税已从支出隐藏并自动冲减收入（净结余守恒）' : '原始口径：补税计入支出分类'}</span>
+                <button type="button" class="pill ${useTaxOffset ? 'inc' : ''}" style="cursor:pointer;flex-shrink:0" onclick="APP.toggleTaxOffset()">
+                  ${useTaxOffset ? '🧾 补税抵收入 ✓' : '🧾 补税算支出'}
+                </button>
+              </div>
+            ` : ''}
           </div>
 
           <!-- KPI Strip -->
@@ -2876,12 +2923,13 @@
             ${r.mode === 'summary' ? `
               <div class="grid2">
                 <div class="kpi-card">
-                  <div class="kpi-lbl">总收入 (${curSum.incCount} 笔)</div>
-                  <div class="kpi-val tx-inc">${esc(fmtMoney(curSum.income, targetCur))}</div>
+                  <div class="kpi-lbl">${(useTaxOffset && curSum.taxCount > 0) ? '税后净收入' : '总收入'} (${curSum.incCount} 笔)</div>
+                  <div class="kpi-val ${curSum.income >= 0 ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(curSum.income, targetCur))}</div>
                   ${incDelta !== null ? `<div class="xs mt4">环比 ${incDelta >= 0 ? '+' : ''}${incDelta}%</div>` : ''}
+                  ${(useTaxOffset && curSum.taxCount > 0) ? `<div class="xs mt4" style="color:var(--primary);cursor:pointer" onclick="APP.jumpToReportTax()">已抵补税 -${esc(fmtMoney(curSum.taxOffset, targetCur))} (${curSum.taxCount}笔) ›</div>` : ''}
                 </div>
                 <div class="kpi-card">
-                  <div class="kpi-lbl">总支出 (${curSum.expCount} 笔)</div>
+                  <div class="kpi-lbl">${(useTaxOffset && curSum.taxCount > 0) ? '日常总支出' : '总支出'} (${curSum.expCount} 笔)</div>
                   <div class="kpi-val tx-exp">${esc(fmtMoney(curSum.expense, targetCur))}</div>
                   ${expDelta !== null ? `<div class="xs mt4">环比 ${expDelta >= 0 ? '+' : ''}${expDelta}%</div>` : ''}
                 </div>
@@ -2896,10 +2944,17 @@
               </div>
             ` : `
               <div class="kpi-card mb8">
-                <div class="kpi-lbl">${r.mode === 'income' ? '总收入' : '总支出'} (${targetCur})</div>
-                <div class="kpi-val big ${r.mode === 'income' ? 'tx-inc' : 'tx-exp'}">${esc(fmtMoney(r.mode === 'income' ? curSum.income : curSum.expense, targetCur))}</div>
+                <div class="kpi-lbl">${r.mode === 'income' ? ((useTaxOffset && curSum.taxCount > 0) ? '税后净收入' : '总收入') : ((useTaxOffset && curSum.taxCount > 0) ? '日常总支出' : '总支出')} (${targetCur})</div>
+                <div class="kpi-val big ${r.mode === 'income' ? (curSum.income >= 0 ? 'tx-inc' : 'tx-exp') : 'tx-exp'}">${esc(fmtMoney(r.mode === 'income' ? curSum.income : curSum.expense, targetCur))}</div>
                 ${(r.currency === 'ALL' && origParts.length) ? `
                   <div class="xs mt4 mono">原币拆解：${esc(origParts.join(' · '))}</div>
+                ` : ''}
+                ${(useTaxOffset && curSum.taxCount > 0) ? `
+                  <div class="xs mt4 mono" style="color:var(--primary);cursor:pointer" onclick="APP.jumpToReportTax()">
+                    ${r.mode === 'income'
+                      ? `税前已收 ${esc(fmtMoney(curSum.grossIncome, targetCur))} · 已抵减补税 -${esc(fmtMoney(curSum.taxOffset, targetCur))} (${curSum.taxCount} 笔) ›`
+                      : `已隐藏补税 ${esc(fmtMoney(curSum.taxOffset, targetCur))} (${curSum.taxCount} 笔，已冲减收入) ›`}
+                  </div>
                 ` : ''}
               </div>
               <div class="grid2">
@@ -4417,6 +4472,40 @@
           saveState();
           render();
           showToast(state.includePropertyInTotals ? '总资产已包含房产净值' : '已切换为纯流动金融资产视图');
+        },
+        toggleTaxOffset() {
+          state.taxOffsetIncome = state.taxOffsetIncome === false;
+          if (!state.meta) state.meta = {};
+          state.meta.settingsUpdatedAt = nowTs();
+          saveState();
+          render();
+          showToast(state.taxOffsetIncome ? '🧾 已切换：补税冲减收入（不计入日常消费）' : '🧾 已切换：补税计入支出（原始口径）');
+        },
+        jumpToReportTax() {
+          const r = ui.report;
+          const pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
+          ui.tab = 'home';
+          if (r.granularity === 'month') ui.homeMonth = pKey;
+          ui.filter = {
+            q: '',
+            type: 'expense',
+            accountId: 'all',
+            currency: r.currency === 'ALL' ? 'all' : r.currency,
+            reportDrill: {
+              granularity: r.granularity,
+              periodKey: pKey,
+              type: 'expense',
+              cat1: '居家生活',
+              cat2: '补税',
+              currency: r.currency,
+              isTaxDrill: true,
+            },
+            detailMode: true,
+            returnTab: 'reports',
+          };
+          ui.showAllMonthTx = false;
+          render();
+          window.scrollTo(0, 0);
         },
         openInvestAccountModal() {
           ui.modal = { type: 'account', data: { id: null, defaultGroup: 'invest', defaultCur: 'USD', defaultInvestMode: 'holdings' } };

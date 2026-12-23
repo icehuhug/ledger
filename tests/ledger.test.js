@@ -948,3 +948,66 @@ test('20. Accounts tab asset allocation groups non-invest by 1st-level category 
     app.close();
   }
 });
+
+test('21. Tax offset toggle excludes 补税 from expenses and deducts from income while conserving net cashflow', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const acc = T.state.accounts[0];
+    T.state.baseCurrency = 'AUD';
+    T.state.transactions = [
+      { id: 'i1', type: 'income',  date: '2026-10-05 10:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 10000, note: 'salary' },
+      { id: 'e1', type: 'expense', date: '2026-10-10 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: acc.id, currency: 'AUD', amount: 2000,  note: 'groceries' },
+      { id: 't1', type: 'expense', date: '2026-10-16 10:00:00', cat1: '居家生活', cat2: '补税',     accountId: acc.id, currency: 'AUD', amount: 3000,  note: 'ATO_tax' },
+    ];
+
+    // Default (taxOffsetIncome = true): Expense = 2000, Net Income = 7000 (10000 - 3000), Net = 5000, Savings Rate = 5000/7000 = 71.43%
+    assert.equal(T.state.taxOffsetIncome, true);
+    const sumOffset = T.summarizeTransactions(T.state.transactions, 'AUD', T.state.fx);
+    assert.equal(sumOffset.expense, 2000);
+    assert.equal(sumOffset.grossIncome, 10000);
+    assert.equal(sumOffset.taxOffset, 3000);
+    assert.equal(sumOffset.income, 7000);
+    assert.equal(sumOffset.net, 5000);
+    assert.equal(sumOffset.savingsRate, 71.43);
+
+    // Expense breakdown excludes 补税
+    const expBdOffset = T.buildCategoryBreakdown(T.state.transactions, 'expense', 'AUD', T.state.fx);
+    assert.equal(expBdOffset.total, 2000);
+    assert.ok(!expBdOffset.items.some(i => i.name === '居家生活'));
+
+    // Toggle to raw expense mode (taxOffsetIncome = false): Expense = 5000, Income = 10000, Net STILL 5000!
+    APP.toggleTaxOffset();
+    assert.equal(T.state.taxOffsetIncome, false);
+    const sumRaw = T.summarizeTransactions(T.state.transactions, 'AUD', T.state.fx);
+    assert.equal(sumRaw.expense, 5000);
+    assert.equal(sumRaw.income, 10000);
+    assert.equal(sumRaw.net, 5000, 'Net cashflow MUST be conserved identically across both modes');
+    assert.equal(sumRaw.savingsRate, 50);
+
+    // Toggle back ON, verify Report UI + jumpToReportTax drilldown + negative monthly income safety
+    APP.toggleTaxOffset();
+    APP.setTab('reports');
+    T.ui.report.granularity = 'month';
+    T.ui.report.monthKey = '2026-10';
+    for (const m of ['expense', 'income', 'summary']) {
+      APP.setReportMode(m);
+    }
+    assert.ok(document.getElementById('app').textContent.includes('补税抵收入'));
+    assert.ok(document.getElementById('app').textContent.includes('A$3,000.00'));
+
+    APP.jumpToReportTax();
+    const drillTxt = document.getElementById('app').textContent;
+    assert.ok(drillTxt.includes('ATO_tax'));
+    assert.ok(!drillTxt.includes('groceries'));
+
+    // Extreme month where tax > monthly income still renders SVG charts with 0 errors
+    T.state.transactions.push({ id: 't2', type: 'expense', date: '2026-10-20 10:00:00', cat1: '居家生活', cat2: '补税', accountId: acc.id, currency: 'AUD', amount: 15000, note: 'big_tax' });
+    APP.returnToReport();
+    APP.setReportMode('income');
+    APP.setReportMode('summary');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
