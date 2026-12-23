@@ -1011,3 +1011,173 @@ test('21. Tax offset toggle excludes 补税 from expenses and deducts from incom
     app.close();
   }
 });
+
+test('22. Investment XIRR solver handles exact 1-year return, DCA weighting, <30d guard, and per-account badges', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    // Pure XIRR math checks
+    // 1. Exact 1-year (365 days): -10000 on 2025-01-01 -> +11000 on 2026-01-01 = +10.00%
+    assert.equal(T.computeXIRR([{ date: '2025-01-01', cf: -10000 }, { date: '2026-01-01', cf: 11000 }]), 10);
+    // 2. Negative return: -10000 -> +8000 over 1 year = -20.00%
+    assert.equal(T.computeXIRR([{ date: '2025-01-01', cf: -10000 }, { date: '2026-01-01', cf: 8000 }]), -20);
+    // 3. DCA (halfway deposit): -10000 on Jan 1, -10000 on Jul 2, +21500 on next Jan 1 -> XIRR > simple 7.5% (~10.1%)
+    const dcaXirr = T.computeXIRR([
+      { date: '2025-01-01', cf: -10000 },
+      { date: '2025-07-02', cf: -10000 },
+      { date: '2026-01-01', cf: 21500 },
+    ]);
+    assert.ok(dcaXirr > 9.8 && dcaXirr < 10.5, `Expected DCA XIRR ~10.1%, got ${dcaXirr}`);
+    // 4. <30 day guard returns null (never shows misleading +5000% annualized spike)
+    assert.equal(T.computeXIRR([{ date: '2026-12-01', cf: -10000 }, { date: '2026-12-15', cf: 10500 }]), null);
+
+    // Real manual fund account held 1 year -> shows 年化 badge on Investments tab
+    const bank = T.state.accounts[0];
+    T.state.accounts.push({ id: 'inv_m', name: '兴业定投', currency: 'CNY', group: 'invest', investMode: 'manual', order: 10 });
+    T.state.accounts.push({ id: 'inv_p', name: '自住房产', currency: 'CNY', group: 'invest', investMode: 'property', propertyValue: 3000000, mortgageBase: 1000000, paidPrincipalInit: 1500000, paidInterestInit: 200000, order: 11 });
+    T.state.transactions.push(
+      { id: 't_in', type: 'transfer', date: '2025-12-23 10:00:00', fromAccountId: bank.id, toAccountId: 'inv_m', currency: 'CNY', amount: 10000, toCurrency: 'CNY', toAmount: 10000, note: '' },
+      { id: 't_val', type: 'valuation', date: '2026-12-23 10:00:00', accountId: 'inv_m', currency: 'CNY', amount: 1000, note: '更新净值' },
+      { id: 't_pv', type: 'valuation', date: '2026-12-23 10:00:00', accountId: 'inv_p', currency: 'CNY', amount: 2000000, note: 'init' },
+    );
+    const pf = T.computeInvestmentPortfolio('CNY');
+    const manD = pf.details.find(d => d.acc.id === 'inv_m');
+    const propD = pf.details.find(d => d.acc.id === 'inv_p');
+    assert.ok(manD.xirr !== null && Math.abs(manD.xirr - 10) < 0.3, `Expected ~10% XIRR, got ${manD.xirr}`);
+    assert.equal(propD.xirr, null, 'Property with pre-ledger init principal should not fabricate distorted XIRR');
+
+    APP.setTab('investments');
+    const txt = document.getElementById('app').textContent;
+    assert.ok(txt.includes('收益趋势与年化'));
+    assert.ok(txt.includes('估算年化'), 'Card displays annualized badge');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('23. Monthly investment P/L curve excludes principal deposits, follows property toggle, and switches views', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const bank = T.state.accounts[0];
+    T.state.baseCurrency = 'CNY';
+    T.state.fx.audToCny = 5.0;
+    T.state.accounts.push(
+      { id: 'inv_f', name: '纳指定投', currency: 'CNY', group: 'invest', investMode: 'manual', order: 10 },
+      { id: 'inv_h', name: '投资房', currency: 'CNY', group: 'invest', investMode: 'property', propertyValue: 2200000, mortgageBase: 1000000, paidPrincipalInit: 1000000, paidInterestInit: 0, order: 11 },
+    );
+    const curM = T.nowDateTimeStr ? '' : '';
+    const nowY = new Date().getFullYear(), nowM = String(new Date().getMonth() + 1).padStart(2, '0');
+    const curMonth = `${nowY}-${nowM}`;
+    const m1 = T.shiftMonth(curMonth, -2), m2 = T.shiftMonth(curMonth, -1), m3 = curMonth;
+    T.state.transactions.push(
+      { id: 'f1', type: 'transfer', date: `${m1}-05 10:00:00`, fromAccountId: bank.id, toAccountId: 'inv_f', currency: 'CNY', amount: 10000, toCurrency: 'CNY', toAmount: 10000, note: '定投' },
+      { id: 'f2', type: 'valuation', date: `${m1}-28 10:00:00`, accountId: 'inv_f', currency: 'CNY', amount: 500, note: 'm1涨' },
+      { id: 'f3', type: 'transfer', date: `${m2}-05 10:00:00`, fromAccountId: bank.id, toAccountId: 'inv_f', currency: 'CNY', amount: 5000, toCurrency: 'CNY', toAmount: 5000, note: '加仓不应算盈亏' },
+      { id: 'f4', type: 'valuation', date: `${m2}-28 10:00:00`, accountId: 'inv_f', currency: 'CNY', amount: -200, note: 'm2回撤' },
+      { id: 'f5', type: 'income', date: `${m3}-10 10:00:00`, cat1: '其他收入', cat2: '理财收入', accountId: 'inv_f', currency: 'CNY', amount: 300, note: '分红' },
+      { id: 'p1', type: 'valuation', date: `${m1}-15 10:00:00`, accountId: 'inv_h', currency: 'CNY', amount: 1200000, note: '房产初始净值' },
+    );
+
+    // Single-account series for 纳指定投: m1=+500, m2=-200 (despite +5000 deposit!), m3=+300 -> total +600
+    const pf = T.computeInvestmentPortfolio('CNY');
+    const perfSingle = T.computeInvestmentPerformance(pf, { accountId: 'inv_f', range: '12m', baseCur: 'CNY' });
+    assert.equal(perfSingle.cur, 'CNY');
+    assert.equal(perfSingle.series.length, 3);
+    assert.equal(perfSingle.series[0].monthPL, 500);
+    assert.equal(perfSingle.series[1].netFlow, 5000);
+    assert.equal(perfSingle.series[1].monthPL, -200, 'Deposit must not inflate monthly P/L');
+    assert.equal(perfSingle.series[2].monthPL, 300);
+    assert.equal(perfSingle.series[2].cumPL, 600);
+    assert.equal(perfSingle.series[2].endValue, 15600);
+
+    // Portfolio curve follows includePropertyInTotals toggle!
+    T.state.includePropertyInTotals = true;
+    const perfWithProp = T.computeInvestmentPerformance(T.computeInvestmentPortfolio('CNY'), { accountId: 'ALL', range: '12m', baseCur: 'CNY' });
+    assert.equal(perfWithProp.periodPL, 200600); // 200,000 property equity gain + 600 fund gain
+    T.state.includePropertyInTotals = false;
+    const perfNoProp = T.computeInvestmentPerformance(T.computeInvestmentPortfolio('CNY'), { accountId: 'ALL', range: '12m', baseCur: 'CNY' });
+    assert.equal(perfNoProp.periodPL, 600);
+
+    // UI switching: bar -> line -> table -> range -> single account
+    APP.setTab('investments');
+    APP.setInvestChartType('line');
+    assert.ok(document.querySelectorAll('#app svg polyline').length >= 1, 'Cumulative line chart renders polyline');
+    APP.setInvestChartType('bar');
+    assert.ok(document.querySelectorAll('#app svg rect').length >= 1, 'Monthly bar chart renders rects');
+    APP.toggleInvestTable();
+    assert.ok(document.getElementById('app').textContent.includes(m2));
+    APP.setInvestChartAccount('inv_f');
+    APP.setInvestChartRange('6m');
+    APP.setInvestChartRange('ytd');
+    APP.setInvestChartRange('all');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('24. Historical snapshot backfill, brokerage auto-snapshot, P/L conservation, and two-person merge sync', async () => {
+  const mockFetch = async (url) => {
+    if (url.includes('symbol=NVDA')) return { ok: true, status: 200, async json() { return { c: 140, dp: 1.5 }; } };
+    return { ok: false, status: 404 };
+  };
+  const app = await loadApp({ fetch: mockFetch });
+  try {
+    const { T, APP, $ } = app;
+    const nowY = new Date().getFullYear(), nowM = String(new Date().getMonth() + 1).padStart(2, '0');
+    const curMonth = `${nowY}-${nowM}`;
+    const prev1 = T.shiftMonth(curMonth, -1), prev2 = T.shiftMonth(curMonth, -2);
+
+    // Create US brokerage account with 100 NVDA @ avgCost 100 (cost=10000), current price 140 (value=14000, live cumPL=+4000)
+    T.state.accounts.push({
+      id: 'stk1', name: 'IBKR美股', currency: 'USD', group: 'invest', investMode: 'holdings', order: 10,
+      holdings: [{ id: 'h1', symbol: 'NVDA', name: '英伟达', shares: 100, avgCost: 100, price: 120, dayChangePct: 0, priceUpdatedAt: '' }],
+    });
+
+    // 1. Refresh quotes via Finnhub -> auto-records current-month snapshot!
+    T.setFinnhubKey('demo_key');
+    await APP.refreshStockPrices();
+    const autoSnap = T.state.investSnapshots.find(s => s.accountId === 'stk1' && s.month === curMonth);
+    assert.ok(autoSnap, 'Refreshing stock quotes auto-creates current-month snapshot');
+    assert.equal(autoSnap.auto, true);
+    assert.equal(autoSnap.value, 14000);
+    assert.equal(autoSnap.cumPL, 4000);
+
+    // 2. Backfill prev2 via 'value' mode (endValue = 11000 -> cumPL = +1000) and prev1 via 'pl' mode (monthPL = +1500 -> cumPL = +2500)
+    APP.openInvestSnapshotModal('stk1', prev2);
+    $('snap-val').value = '11000';
+    $('snap-note').value = '月结单';
+    APP.saveInvestSnapshot();
+
+    APP.openInvestSnapshotModal('stk1', prev1);
+    APP.setSnapMode('pl');
+    $('snap-val').value = '1500';
+    APP.saveInvestSnapshot();
+
+    const pf = T.computeInvestmentPortfolio('USD');
+    const perf = T.computeInvestmentPerformance(pf, { accountId: 'stk1', range: '12m', baseCur: 'USD' });
+    const p2 = perf.series.find(p => p.month === prev2);
+    const p1 = perf.series.find(p => p.month === prev1);
+    const p0 = perf.series.find(p => p.month === curMonth);
+    assert.equal(p2.monthPL, 1000);
+    assert.equal(p1.monthPL, 1500);
+    assert.equal(p0.monthPL, 1500, 'Current month absorbs remainder so total cumPL strictly equals live +4000');
+    assert.equal(p0.cumPL, 4000);
+    assert.equal(T.computeAccountBalances()['stk1'], 0, 'Backfill snapshots NEVER mutate actual account balance');
+
+    // 3. Delete snapshot creates tombstone and syncs via mergeStates
+    const snapId = `snap_stk1_${prev1}`;
+    const beforeDeleteState = JSON.parse(JSON.stringify(T.state));
+    APP.deleteInvestSnapshot(snapId);
+    assert.ok(!T.state.investSnapshots.some(s => s.id === snapId));
+    assert.ok(T.state.deletedIds[snapId] > 0, 'Deleted snapshot records tombstone');
+    const merged = T.mergeStates(T.state, beforeDeleteState, true);
+    assert.ok(!merged.investSnapshots.some(s => s.id === snapId), 'Tombstone prevents deleted snapshot from resurrecting on merge');
+    assert.ok(merged.investSnapshots.some(s => s.id === `snap_stk1_${prev2}`), 'Other snapshots preserved on merge');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});

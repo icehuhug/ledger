@@ -14,7 +14,7 @@ const EXPOSE = [
   'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
   'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey',
   'buildDefaultState', 'normalizeState', 'mergeStates', 'loadState', 'saveState',
-  'computeAccountBalances', 'computeAccountRunningBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'getAccountDisplayValue', 'getPropertyStats', 'filterTransactionsForPeriod',
+  'computeAccountBalances', 'computeAccountRunningBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'computeXIRR', 'computeAccountMonthlySeries', 'computeInvestmentPerformance', 'recordHoldingsAutoSnapshot', 'getAccountDisplayValue', 'getPropertyStats', 'filterTransactionsForPeriod',
   'summarizeTransactions', 'buildCategoryBreakdown', 'buildTrendSeries',
   'parseSuishoujiXlsx', 'pushGist', 'pullGist', 'autoSyncTick', 'render', 'renderModal',
 ];

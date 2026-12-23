@@ -118,6 +118,9 @@
     .seg { display:grid; gap:4px; background:var(--bg-sub); padding:4px; border-radius:12px; border:1px solid var(--border); }
     .seg.c2 { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .seg.c3 { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .seg.c4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
+    .snap-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-top:1px solid #f1efe9; font-size:12px; cursor:pointer; }
+    .snap-row:hover { background:#faf9f5; }
     .seg button { border:none; background:transparent; color:var(--muted); padding:7px 6px; border-radius:9px; font-size:13px; font-weight:700; }
     .seg button.active { background:#fff; color:var(--text); box-shadow:0 1px 4px rgba(0,0,0,.08); }
     .seg button.active.exp { color:var(--red-tx); }
@@ -223,7 +226,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.23-r5';
+    const APP_VERSION = '2026.12.23-r6';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -410,7 +413,7 @@
         fx: { audToCny: 4.69, audToUsd: 0.65, updatedAt: dateOnly(nowDateTimeStr()), source: 'default' },
         accounts: JSON.parse(JSON.stringify(DEFAULT_ACCOUNTS)),
         categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
-        transactions: [], deletedIds: {},
+        transactions: [], investSnapshots: [], deletedIds: {},
         meta: { updatedAt: 0, categoriesUpdatedAt: 0, fxUpdatedAt: 0, settingsUpdatedAt: 0, replacedAt: 0 },
       };
     }
@@ -472,6 +475,17 @@
           fxRate: Number(t.fxRate) > 0 ? Number(t.fxRate) : undefined,
           note: t.note ? String(t.note) : '', updatedAt: Number(t.updatedAt) || 0,
         })) : [],
+        investSnapshots: Array.isArray(raw.investSnapshots) ? raw.investSnapshots.map(s => {
+          const accId = String((s && s.accountId) || '').trim(), month = String((s && s.month) || '').trim().slice(0, 7);
+          if (!accId || !/^\d{4}-\d{2}$/.test(month)) return null;
+          const mode = s.mode === 'pl' ? 'pl' : 'value';
+          const optNum = v => (v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v))) ? round2(v) : null;
+          return {
+            id: String(s.id || `snap_${accId}_${month}`), accountId: accId, month, mode,
+            value: optNum(s.value), cumPL: optNum(s.cumPL), monthPL: optNum(s.monthPL),
+            note: s.note ? String(s.note) : '', auto: !!s.auto, updatedAt: Number(s.updatedAt) || 0,
+          };
+        }).filter(Boolean).sort((a, b) => a.month.localeCompare(b.month)) : [],
         deletedIds: pruneDeletedIds(raw.deletedIds),
         meta: {
           updatedAt: Number(m.updatedAt) || 0, categoriesUpdatedAt: Number(m.categoriesUpdatedAt) || 0,
@@ -480,7 +494,7 @@
       };
     }
 
-    const isFreshDefaultState = s => !s.transactions.length && !(s.meta && s.meta.updatedAt) && !Object.keys(s.deletedIds || {}).length;
+    const isFreshDefaultState = s => !s.transactions.length && !(s.investSnapshots && s.investSnapshots.length) && !(s.meta && s.meta.updatedAt) && !Object.keys(s.deletedIds || {}).length;
     function mergeById(localList, remoteList, preferLocal) {
       const map = new Map();
       remoteList.forEach(x => map.set(x.id, x));
@@ -512,6 +526,10 @@
         .filter(a => usedAccIds.has(a.id) || !(prunedDel[a.id] && prunedDel[a.id] >= (Number(a.updatedAt) || 0)))
         .sort((a, b) => (a.order || 0) - (b.order || 0));
 
+      const mergedSnaps = mergeById(local.investSnapshots || [], remote.investSnapshots || [], preferLocalOnTie)
+        .filter(s => !(prunedDel[s.id] && prunedDel[s.id] >= (Number(s.updatedAt) || 0)))
+        .sort((a, b) => a.month.localeCompare(b.month));
+
       const pick = (lt, rt, lv, rv) => (lt > rt ? lv : (rt > lt ? rv : (preferLocalOnTie ? lv : rv)));
       const useLocalSet = (lm.settingsUpdatedAt || 0) > (rm.settingsUpdatedAt || 0) || ((lm.settingsUpdatedAt || 0) === (rm.settingsUpdatedAt || 0) && preferLocalOnTie);
       return normalizeState({
@@ -522,7 +540,7 @@
         fx: pick(lm.fxUpdatedAt || 0, rm.fxUpdatedAt || 0, local.fx, remote.fx),
         accounts: mergedAccs.length ? mergedAccs : local.accounts,
         categories: pick(lm.categoriesUpdatedAt || 0, rm.categoriesUpdatedAt || 0, local.categories, remote.categories),
-        transactions: mergedTxs, deletedIds: prunedDel,
+        transactions: mergedTxs, investSnapshots: mergedSnaps, deletedIds: prunedDel,
         meta: Object.fromEntries(['updatedAt','categoriesUpdatedAt','fxUpdatedAt','settingsUpdatedAt','replacedAt'].map(k => [k, Math.max(lm[k] || 0, rm[k] || 0)])),
       });
     }
@@ -672,9 +690,291 @@
           totalPL += convertAmount(item.pl, acc.currency, baseCur, fx);
           byCur[acc.currency] = round2((byCur[acc.currency] || 0) + item.value);
         }
-        return { ...item, convVal: round2(convVal), includedInTotals: inc };
+        const detail = { ...item, convVal: round2(convVal), includedInTotals: inc };
+        detail.xirr = computeAccountXIRR(acc, detail);
+        return detail;
       });
       return { totalValue: round2(totalValue), totalCost: round2(totalCost), totalPL: round2(totalPL), totalPLPct: totalCost > 0 ? round2((totalPL / totalCost) * 100) : 0, hasProperty, byCur, details };
+    }
+
+    const parseDateMs = d => { const p = String(d || '').slice(0, 10).split('-').map(Number); return (p.length === 3 && p[0] > 1900) ? Date.UTC(p[0], p[1] - 1, p[2]) : NaN; };
+    function computeXIRR(cashFlows) {
+      const byDay = new Map();
+      for (const f of (cashFlows || [])) {
+        const t = parseDateMs(f.date), v = Number(f.cf) || 0;
+        if (!Number.isFinite(t) || Math.abs(v) < 1e-6) continue;
+        byDay.set(t, (byDay.get(t) || 0) + v);
+      }
+      const pts = [...byDay.entries()].filter(([, v]) => Math.abs(v) > 1e-6).sort((a, b) => a[0] - b[0]);
+      if (pts.length < 2) return null;
+      const t0 = pts[0][0], tEnd = pts[pts.length - 1][0];
+      if ((tEnd - t0) / 86400000 < 30) return null;
+      let neg = 0, pos = 0;
+      for (const [, v] of pts) { if (v < 0) neg += -v; else pos += v; }
+      if (neg < 0.01 || pos < 0.01) return null;
+      const ys = pts.map(([t, v]) => [(t - t0) / (365 * 86400000), v]);
+      const npv = r => ys.reduce((s, [y, v]) => s + v / Math.pow(1 + r, y), 0);
+      const dnpv = r => ys.reduce((s, [y, v]) => s - (y * v) / Math.pow(1 + r, y + 1), 0);
+      let r = 0.1, ok = false;
+      for (let i = 0; i < 40; i++) {
+        const fv = npv(r), dfv = dnpv(r);
+        if (Math.abs(fv) < 1e-6) { ok = true; break; }
+        if (!Number.isFinite(dfv) || Math.abs(dfv) < 1e-12) break;
+        const nr = r - fv / dfv;
+        if (!Number.isFinite(nr) || nr <= -0.99 || nr > 10) break;
+        if (Math.abs(nr - r) < 1e-7) { r = nr; ok = Math.abs(npv(r)) < 1e-3; break; }
+        r = nr;
+      }
+      if (!ok) {
+        const grid = [-0.95, -0.8, -0.5, -0.2, 0, 0.05, 0.15, 0.3, 0.6, 1, 2, 5, 10];
+        for (let i = 0; i < grid.length - 1; i++) {
+          let lo = grid[i], hi = grid[i + 1], flo = npv(lo), fhi = npv(hi);
+          if (Math.abs(flo) < 1e-6) { r = lo; ok = true; break; }
+          if (flo * fhi <= 0) {
+            for (let k = 0; k < 60; k++) {
+              const mid = (lo + hi) / 2, fm = npv(mid);
+              if (Math.abs(fm) < 1e-6 || (hi - lo) < 1e-8) { r = mid; ok = true; break; }
+              if (flo * fm <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+            }
+            break;
+          }
+        }
+      }
+      return (!ok || r <= -0.99 || r >= 9.99) ? null : round2(r * 100);
+    }
+
+    const isHoldingsTradeAdjust = t => t.type === 'adjust' && /^(加仓|减仓|建仓买入)\s/.test(t.note || '');
+    function collectAccountCashFlows(acc, detail, todayStr = dateOnly(nowDateTimeStr())) {
+      const flows = []; let maxD = todayStr, minD = '';
+      const bump = d => { if (!d) return; if (d > maxD) maxD = d; if (!minD || d < minD) minD = d; };
+      if (acc.investMode === 'property') {
+        if ((acc.paidPrincipalInit || 0) + (acc.paidInterestInit || 0) > 0.01) return { flows: [], valid: false };
+        for (const t of state.transactions) {
+          const d = dateOnly(t.date);
+          if (t.type !== 'valuation') {
+            const delta = txDeltaForAccount(t, acc.id);
+            if (delta !== 0) { flows.push({ date: d, cf: -delta }); bump(d); }
+          }
+          if (t.type === 'expense' && t.cat2 === '房贷' && t.currency === acc.currency && !/翻译/.test(t.note || '')) {
+            const amt = Number(t.amount) || 0;
+            if (amt > 0) { flows.push({ date: d, cf: -amt }); bump(d); }
+          }
+        }
+      } else if (acc.investMode === 'holdings') {
+        let extIn = 0;
+        for (const t of state.transactions) {
+          const delta = txDeltaForAccount(t, acc.id);
+          if (delta === 0) continue;
+          const d = dateOnly(t.date); bump(d);
+          if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t))) {
+            flows.push({ date: d, cf: -delta }); extIn = round2(extIn + delta);
+          }
+        }
+        (state.investSnapshots || []).forEach(s => { if (s.accountId === acc.id) bump(s.month + '-01'); });
+        const missing = round2((detail.cost || 0) - extIn);
+        if (Math.abs(missing) > 0.5) {
+          if (!minD) return { flows: [], valid: false };
+          flows.push({ date: minD, cf: -missing });
+        }
+      } else {
+        for (const t of state.transactions) {
+          if (t.type === 'valuation' || t.type === 'income') continue;
+          const delta = txDeltaForAccount(t, acc.id);
+          if (delta !== 0) { const d = dateOnly(t.date); flows.push({ date: d, cf: -delta }); bump(d); }
+        }
+      }
+      if (detail.value > 0.004) flows.push({ date: maxD, cf: detail.value });
+      return { flows, valid: true };
+    }
+    function computeAccountXIRR(acc, detail, todayStr = dateOnly(nowDateTimeStr())) {
+      const { flows, valid } = collectAccountCashFlows(acc, detail, todayStr);
+      return valid ? computeXIRR(flows) : null;
+    }
+
+    function monthRange(startM, endM) {
+      const minStart = shiftMonth(endM, -119);
+      let cur = startM < minStart ? minStart : startM;
+      const out = [];
+      for (let i = 0; i < 125 && cur <= endM; i++) { out.push(cur); cur = shiftMonth(cur, 1); }
+      return out.length ? out : [endM];
+    }
+    function computeAccountMonthlySeries(acc, detail, endMonth) {
+      const snaps = (state.investSnapshots || []).filter(s => s.accountId === acc.id);
+      const snapByM = Object.fromEntries(snaps.map(s => [s.month, s]));
+      let startM = endMonth;
+      const seenM = m => { if (/^\d{4}-\d{2}$/.test(m) && m < startM) startM = m; };
+      snaps.forEach(s => seenM(s.month));
+      const isProp = acc.investMode === 'property', isHold = acc.investMode === 'holdings';
+      for (const t of state.transactions) {
+        if (txDeltaForAccount(t, acc.id) !== 0 || (isProp && t.type === 'expense' && t.cat2 === '房贷' && t.currency === acc.currency && !/翻译/.test(t.note || ''))) seenM(monthOnly(t.date));
+      }
+      const months = monthRange(startM, endMonth), lastIdx = months.length - 1;
+      const out = [];
+
+      if (isHold) {
+        const extFlow = {}, realized = {};
+        for (const t of state.transactions) {
+          const d = txDeltaForAccount(t, acc.id); if (d === 0) continue;
+          const m = monthOnly(t.date);
+          if (t.type === 'income') realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0));
+          else if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t))) extFlow[m] = round2((extFlow[m] || 0) + d);
+        }
+        const principal = new Array(months.length);
+        let p = detail.cost || 0;
+        for (let i = lastIdx; i >= 0; i--) { principal[i] = round2(p); p = round2(p - (extFlow[months[i]] || 0)); }
+        let prevCum = 0;
+        months.forEach((m, i) => {
+          const snap = snapByM[m], nf = extFlow[m] || 0;
+          let cumPL, endVal;
+          if (i === lastIdx) { cumPL = detail.pl; endVal = detail.value; }
+          else if (snap) {
+            if (snap.mode === 'pl' && snap.monthPL !== null) { cumPL = round2(prevCum + snap.monthPL); endVal = snap.value !== null ? snap.value : round2(Math.max(0, principal[i] + cumPL)); }
+            else if (snap.cumPL !== null) { cumPL = snap.cumPL; endVal = snap.value !== null ? snap.value : round2(Math.max(0, principal[i] + cumPL)); }
+            else if (snap.value !== null) { endVal = snap.value; cumPL = round2(endVal - principal[i]); }
+            else { cumPL = round2(prevCum + (realized[m] || 0)); endVal = round2(Math.max(0, principal[i] + cumPL)); }
+          } else { cumPL = round2(prevCum + (realized[m] || 0)); endVal = round2(Math.max(0, principal[i] + cumPL)); }
+          const monthPL = round2(cumPL - prevCum); prevCum = cumPL;
+          out.push({ month: m, netFlow: nf, monthPL, cumPL, endValue: endVal, hasSnap: !!snap, snapAuto: !!(snap && snap.auto) });
+        });
+      } else if (isProp) {
+        const netFlow = {}, allDelta = {}, hasVal = {};
+        for (const t of state.transactions) {
+          const m = monthOnly(t.date), d = txDeltaForAccount(t, acc.id);
+          if (d !== 0) {
+            allDelta[m] = round2((allDelta[m] || 0) + d);
+            if (t.type === 'valuation') hasVal[m] = true;
+            else netFlow[m] = round2((netFlow[m] || 0) + d);
+          }
+          if (t.type === 'expense' && t.cat2 === '房贷' && t.currency === acc.currency && !/翻译/.test(t.note || '')) {
+            netFlow[m] = round2((netFlow[m] || 0) + (Number(t.amount) || 0));
+          }
+        }
+        const invested = new Array(months.length);
+        let inv = (detail.propStats && detail.propStats.totalInvested) || 0;
+        for (let i = lastIdx; i >= 0; i--) { invested[i] = round2(inv); inv = round2(inv - (netFlow[months[i]] || 0)); }
+        let book = 0, prevCum = 0;
+        months.forEach((m, i) => {
+          book = round2(book + (allDelta[m] || 0));
+          const snap = snapByM[m], nf = netFlow[m] || 0;
+          let cumPL, endVal;
+          if (i === lastIdx) { cumPL = detail.pl; endVal = detail.value; }
+          else if (snap) {
+            if (snap.mode === 'value' && snap.value !== null) { endVal = snap.value; cumPL = invested[i] > 0 ? round2(endVal - invested[i]) : 0; }
+            else if (snap.monthPL !== null) { cumPL = round2(prevCum + snap.monthPL); endVal = round2(invested[i] + cumPL); }
+            else if (snap.cumPL !== null) { cumPL = snap.cumPL; endVal = round2(invested[i] + cumPL); }
+            else { cumPL = prevCum; endVal = round2(invested[i] + cumPL); }
+          } else if (hasVal[m]) { endVal = book; cumPL = invested[i] > 0 ? round2(endVal - invested[i]) : 0; }
+          else { cumPL = prevCum; endVal = round2(invested[i] + cumPL); }
+          const monthPL = round2(cumPL - prevCum); prevCum = cumPL;
+          out.push({ month: m, netFlow: nf, monthPL, cumPL, endValue: endVal, hasSnap: !!snap, snapAuto: !!(snap && snap.auto) });
+        });
+      } else {
+        const netFlow = {}, realized = {}, valTx = {}, hasAnchor = {};
+        for (const t of state.transactions) {
+          const d = txDeltaForAccount(t, acc.id); if (d === 0) continue;
+          const m = monthOnly(t.date);
+          if (t.type === 'valuation') { valTx[m] = round2((valTx[m] || 0) + (Number(t.amount) || 0)); hasAnchor[m] = true; }
+          else if (t.type === 'income') { realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0)); hasAnchor[m] = true; }
+          else netFlow[m] = round2((netFlow[m] || 0) + d);
+        }
+        const legacy = Number(acc.valuationDelta) || 0;
+        if (legacy !== 0) {
+          const lm = (acc.valuationUpdatedAt && monthOnly(acc.valuationUpdatedAt) <= endMonth) ? monthOnly(acc.valuationUpdatedAt) : endMonth;
+          valTx[lm] = round2((valTx[lm] || 0) + legacy); hasAnchor[lm] = true;
+        }
+        let cumPrin = 0, ledgerCum = 0, prevCum = 0;
+        months.forEach((m, i) => {
+          const nf = netFlow[m] || 0; cumPrin = round2(cumPrin + nf);
+          ledgerCum = round2(ledgerCum + (realized[m] || 0) + (valTx[m] || 0));
+          const snap = snapByM[m];
+          let cumPL, endVal;
+          if (i === lastIdx) { cumPL = detail.pl; endVal = detail.value; }
+          else if (snap) {
+            if (snap.mode === 'value' && snap.value !== null) { endVal = snap.value; cumPL = round2(endVal - cumPrin); }
+            else if (snap.monthPL !== null) { cumPL = round2(prevCum + snap.monthPL); endVal = round2(cumPrin + cumPL); }
+            else if (snap.cumPL !== null) { cumPL = snap.cumPL; endVal = round2(cumPrin + cumPL); }
+            else { cumPL = hasAnchor[m] ? ledgerCum : prevCum; endVal = round2(cumPrin + cumPL); }
+          } else if (hasAnchor[m]) { cumPL = ledgerCum; endVal = round2(cumPrin + cumPL); }
+          else { cumPL = prevCum; endVal = round2(cumPrin + cumPL); }
+          const monthPL = round2(cumPL - prevCum); prevCum = cumPL;
+          out.push({ month: m, netFlow: nf, monthPL, cumPL, endValue: endVal, hasSnap: !!snap, snapAuto: !!(snap && snap.auto) });
+        });
+      }
+      return out;
+    }
+
+    function computeInvestmentPerformance(pf, opts = {}) {
+      const accSel = opts.accountId || 'ALL', range = opts.range || '12m', baseCur = opts.baseCur || state.baseCurrency;
+      const single = accSel !== 'ALL' ? pf.details.find(d => d.acc.id === accSel) : null;
+      const list = single ? [single] : pf.details.filter(d => d.includedInTotals);
+      const cur = single ? single.acc.currency : baseCur;
+      const curMonth = monthOnly(nowDateTimeStr());
+      let endMonth = curMonth;
+      const accIdSet = new Set(list.map(d => d.acc.id));
+      for (const t of state.transactions) {
+        if (accIdSet.has(t.accountId) || accIdSet.has(t.fromAccountId) || accIdSet.has(t.toAccountId)) {
+          const m = monthOnly(t.date); if (m > endMonth) endMonth = m;
+        }
+      }
+      (state.investSnapshots || []).forEach(s => { if (accIdSet.has(s.accountId) && s.month > endMonth) endMonth = s.month; });
+      if (!list.length) return { cur, endMonth, series: [], periodPL: 0, periodReturnPct: 0, xirr: null, xirrExcludedProp: false, single: null };
+
+      const perAcc = list.map(d => ({ d, s: computeAccountMonthlySeries(d.acc, d, endMonth) }));
+      const startM = perAcc.reduce((min, x) => (x.s[0].month < min ? x.s[0].month : min), endMonth);
+      const allMonths = monthRange(startM, endMonth);
+      const maps = perAcc.map(({ d, s }) => ({ d, map: Object.fromEntries(s.map(p => [p.month, p])) }));
+
+      const full = allMonths.map(m => {
+        let netFlow = 0, monthPL = 0, cumPL = 0, endValue = 0, hasSnap = false, snapAuto = false;
+        for (const { d, map } of maps) {
+          const p = map[m]; if (!p) continue;
+          const conv = v => (single ? v : convertAmount(v, d.acc.currency, cur, state.fx));
+          netFlow += conv(p.netFlow); monthPL += conv(p.monthPL); cumPL += conv(p.cumPL); endValue += conv(p.endValue);
+          if (p.hasSnap) { hasSnap = true; if (p.snapAuto) snapAuto = true; }
+        }
+        return { month: m, netFlow: round2(netFlow), monthPL: round2(monthPL), cumPL: round2(cumPL), endValue: round2(endValue), hasSnap, snapAuto };
+      });
+
+      let startIdx = 0;
+      if (range === '6m') startIdx = Math.max(0, full.length - 6);
+      else if (range === '12m') startIdx = Math.max(0, full.length - 12);
+      else if (range === 'ytd') {
+        const yStart = `${endMonth.slice(0, 4)}-01`;
+        const idx = full.findIndex(x => x.month >= yStart);
+        startIdx = idx >= 0 ? idx : 0;
+      }
+      const series = full.slice(startIdx), prevPt = startIdx > 0 ? full[startIdx - 1] : null;
+      const periodPL = round2(series.reduce((s, p) => s + p.monthPL, 0));
+      const posInflows = round2(series.reduce((s, p) => s + Math.max(0, p.netFlow), 0));
+      let capBase = round2((prevPt ? prevPt.endValue : 0) + posInflows);
+      if (capBase <= 0.01) capBase = round2(list.reduce((s, d) => s + (single ? (d.mode === 'manual' ? (d.netPrincipal > 0 ? d.netPrincipal : d.value) : (d.cost || 0)) : convertAmount(d.mode === 'manual' ? (d.netPrincipal > 0 ? d.netPrincipal : d.value) : (d.cost || 0), d.acc.currency, cur, state.fx)), 0));
+      const periodReturnPct = capBase > 0.01 ? round2((periodPL / capBase) * 100) : 0;
+
+      let xirr = null, xirrExcludedProp = false;
+      if (single) {
+        xirr = single.xirr;
+      } else {
+        const allFlows = [];
+        for (const d of list) {
+          const { flows, valid } = collectAccountCashFlows(d.acc, d);
+          if (!valid) { if (d.mode === 'property') xirrExcludedProp = true; continue; }
+          flows.forEach(f => allFlows.push({ date: f.date, cf: convertAmount(f.cf, d.acc.currency, cur, state.fx) }));
+        }
+        xirr = computeXIRR(allFlows);
+      }
+      return { cur, endMonth, series, periodPL, periodReturnPct, xirr, xirrExcludedProp, single };
+    }
+
+    function recordHoldingsAutoSnapshot(acc) {
+      if (!acc || acc.group !== 'invest' || acc.investMode !== 'holdings') return;
+      const m = monthOnly(nowDateTimeStr()), id = `snap_${acc.id}_${m}`;
+      if (!Array.isArray(state.investSnapshots)) state.investSnapshots = [];
+      const ex = state.investSnapshots.find(s => s.id === id);
+      if (ex && !ex.auto) return;
+      const book = computeAccountBalances()[acc.id] || 0, hs = getAccountHoldingsStats(acc), realized = getAccountRealizedIncome(acc.id);
+      const snap = { id, accountId: acc.id, month: m, mode: 'value', value: round2(book + hs.marketValue), cumPL: round2(hs.pl + realized), monthPL: null, note: '自动快照', auto: true, updatedAt: nowTs() };
+      if (ex) Object.assign(ex, snap); else state.investSnapshots.push(snap);
+      state.investSnapshots.sort((a, b) => a.month.localeCompare(b.month));
     }
 
     function computeNetWorth(baseCur = state.baseCurrency) {
@@ -902,6 +1202,7 @@
       entry: { type: 'expense', accountId: '', fromAccountId: '', toAccountId: '', cat1: '', cat2: '', amount: '', toAmount: '', date: '', note: '' },
       filter: defaultFilter(), showAllMonthTx: false,
       report: { granularity: 'month', mode: 'expense', currency: 'ALL', monthKey: '', quarterKey: '', yearKey: '', selectedCat: null },
+      invest: { accountId: 'ALL', range: '12m', chartType: 'bar', showTable: false },
       catManageType: 'expense', modal: null, importPreview: null, showArchivedAcc: false,
     };
     function ensureEntryCategory() {
@@ -968,6 +1269,58 @@
         : '';
       return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart-svg">${grid}${bars}${lineSvg}</svg></div>` +
         (mode === 'summary' ? `<div class="row mt6" style="justify-content:center;gap:14px;font-size:11.5px;color:var(--muted)"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#2f6346;margin-right:4px"></span>收入</span><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:#e06d53;margin-right:4px"></span>支出</span><span><span style="display:inline-block;width:9px;height:3px;background:#d97706;vertical-align:middle;margin-right:4px"></span>正结余趋势</span></div>` : '');
+    }
+
+    function renderInvestChartSvg(series, chartType, targetCur) {
+      if (!series || !series.length) return '';
+      const W = 640, H = 205, padL = 56, padR = 14, padT = 20, padB = 28, plotW = W - padL - padR, plotH = H - padT - padB;
+      const vals = series.map(p => chartType === 'line' ? p.cumPL : p.monthPL);
+      const rawMax = Math.max(0, ...vals), rawMin = Math.min(0, ...vals);
+      const topV = (rawMax === 0 && rawMin === 0) ? 10 : (rawMax > 0 ? rawMax * 1.14 : 0);
+      const botV = rawMin < 0 ? rawMin * 1.14 : 0;
+      const span = Math.max(1e-6, topV - botV), yOf = v => padT + ((topV - v) / span) * plotH, y0 = yOf(0);
+      const fmtAxis = v => (v < -0.004 ? '-' : '') + fmtCompact(Math.abs(v), targetCur);
+
+      const rawTicks = botV === 0 ? [topV, (topV * 2) / 3, topV / 3, 0]
+        : (topV === 0 ? [0, botV / 3, (botV * 2) / 3, botV] : [topV, topV / 2, 0, botV / 2, botV]);
+      let grid = '', usedY = [];
+      for (const tv of rawTicks) {
+        const y = yOf(tv), isZero = Math.abs(tv) < 1e-6;
+        if (!isZero && usedY.some(uy => Math.abs(uy - y) < 16)) continue;
+        usedY.push(y);
+        grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${isZero ? '#c9c5b8' : '#eceae2'}" stroke-width="${isZero ? '1.2' : '1'}" stroke-dasharray="${isZero ? '' : '3 3'}" /><text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="#9aa5b1">${esc(fmtAxis(tv))}</text>`;
+      }
+
+      const n = series.length, slotW = plotW / n, step = Math.max(1, Math.ceil(n / 8));
+      const sameYear = series[0].month.slice(0, 4) === series[n - 1].month.slice(0, 4);
+      const xLbl = m => (sameYear && n <= 12) ? `${Number(m.slice(5))}月` : m.slice(2, 7);
+      let body = '';
+      if (chartType === 'line') {
+        const pts = series.map((p, i) => ({ x: padL + i * slotW + slotW / 2, y: yOf(p.cumPL), p }));
+        const lc = series[n - 1].cumPL >= -0.004 ? '#2f6346' : '#dc2626';
+        if (pts.length > 1) {
+          const poly = pts.map(pt => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ');
+          body += `<polygon fill="${lc}" opacity=".12" points="${pts[0].x.toFixed(1)},${y0.toFixed(1)} ${poly} ${pts[pts.length - 1].x.toFixed(1)},${y0.toFixed(1)}" />`;
+          body += `<polyline fill="none" stroke="${lc}" stroke-width="2.4" stroke-linejoin="round" points="${poly}" />`;
+        }
+        pts.forEach((pt, idx) => {
+          body += `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${idx === n - 1 ? 4.2 : 3.2}" fill="${pt.p.cumPL >= -0.004 ? '#2f6346' : '#dc2626'}" stroke="#fff" stroke-width="1.2"><title>${esc(pt.p.month)} 累计盈亏: ${esc(fmtMoney(pt.p.cumPL, targetCur, { plus: true }))} · 月末市值: ${esc(fmtMoney(pt.p.endValue, targetCur))}</title></circle>`;
+          if (idx === 0 || idx === n - 1 || idx % step === 0) body += `<text x="${pt.x.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="${idx === n - 1 ? '#2f6346' : '#616e7c'}" font-weight="${idx === n - 1 ? '800' : '600'}">${esc(xLbl(pt.p.month))}</text>`;
+        });
+      } else {
+        const bw = Math.min(30, slotW * 0.56);
+        series.forEach((p, idx) => {
+          const cx = padL + idx * slotW + slotW / 2, v = p.monthPL, pos = v >= 0;
+          const y = pos ? yOf(v) : y0, h = Math.max(Math.abs(v) > 0.004 ? 2 : 1, Math.abs(yOf(v) - y0));
+          body += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3.5" fill="${pos ? '#2f6346' : '#e06d53'}" opacity="${idx === n - 1 ? '1' : '.82'}"><title>${esc(p.month)} 当月盈亏: ${esc(fmtMoney(v, targetCur, { plus: true }))} · 净投入: ${esc(fmtMoney(p.netFlow, targetCur, { plus: true }))}</title></rect>`;
+          if (Math.abs(v) > 0.004 && n <= 8) {
+            const ly = pos ? Math.max(12, y - 4) : Math.min(H - padB + 11, y + h + 11);
+            body += `<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${pos ? '#15803d' : '#b91c1c'}" font-weight="700">${pos ? '+' : '-'}${esc(fmtCompact(Math.abs(v), targetCur))}</text>`;
+          }
+          if (idx === 0 || idx === n - 1 || idx % step === 0) body += `<text x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10.5" fill="${idx === n - 1 ? '#2f6346' : '#616e7c'}" font-weight="${idx === n - 1 ? '800' : '600'}">${esc(xLbl(p.month))}</text>`;
+        });
+      }
+      return `<div class="chart-wrap"><svg viewBox="0 0 ${W} ${H}" class="chart-svg">${grid}${body}</svg></div>`;
     }
 
     // 9. TAB VIEWS
@@ -1222,6 +1575,52 @@
       const holdingsCount = pf.details.reduce((s, d) => s + ((d.acc.holdings && d.acc.holdings.length) || 0), 0);
       const allocItems = pf.details.filter(d => d.includedInTotals && d.convVal > 0).sort((a, b) => b.convVal - a.convVal)
         .map((d, i) => ({ name: d.acc.name, value: d.convVal, pct: pf.totalValue > 0 ? round2((d.convVal / pf.totalValue) * 100) : 0, color: CHART_COLORS[i % CHART_COLORS.length] }));
+      const iv = ui.invest;
+      if (iv.accountId !== 'ALL' && !pf.details.some(d => d.acc.id === iv.accountId)) iv.accountId = 'ALL';
+      const perf = pf.details.length ? computeInvestmentPerformance(pf, { accountId: iv.accountId, range: iv.range, baseCur: base }) : null;
+      const fmtXirr = v => v === null ? '--' : `${v >= 0 ? '+' : ''}${v}%`;
+      const xirrSub = perf ? (perf.xirr === null ? (perf.single && perf.single.mode === 'property' ? '未录购房日' : '需满30天') : (perf.xirrExcludedProp ? '不含房产' : '资金加权')) : '';
+      const snapTargetAccId = (iv.accountId !== 'ALL' ? iv.accountId : (pf.details[0] ? pf.details[0].acc.id : ''));
+      const perfCard = !perf ? '' : `
+        <div class="card" style="padding:12px 14px">
+          <div class="row-between mb8">
+            <span class="h3">📈 收益趋势与年化</span>
+            <button type="button" class="btn xs ghost" onclick="APP.openInvestSnapshotModal('${esc(snapTargetAccId)}')">📝 补录月度</button>
+          </div>
+          <div class="col mb8" style="gap:6px">
+            <select class="sel sm" onchange="APP.setInvestChartAccount(this.value)">
+              <option value="ALL" ${iv.accountId === 'ALL' ? 'selected' : ''}>全部投资 (${state.includePropertyInTotals !== false ? '含房产' : '不含房产'} · ${base})</option>
+              ${pf.details.map(d => `<option value="${esc(d.acc.id)}" ${iv.accountId === d.acc.id ? 'selected' : ''}>${esc(d.acc.name)} (${d.acc.currency})</option>`).join('')}
+            </select>
+            <div class="seg c4">${[['6m','近6月'],['12m','近1年'],['ytd','今年'],['all','全部']].map(([k,l]) => `<button type="button" style="padding:5px 4px;font-size:12px" class="${iv.range === k ? 'active' : ''}" onclick="APP.setInvestChartRange('${k}')">${l}</button>`).join('')}</div>
+          </div>
+          <div class="kpi-card mb6" style="padding:9px 11px">
+            <div class="row-between"><span class="kpi-lbl">区间盈亏 (${perf.cur})</span><span class="xs mono">${perf.series.length ? `${esc(perf.series[0].month)} ~ ${esc(perf.endMonth)}` : ''}</span></div>
+            <div class="kpi-val big mono ${plClass(perf.periodPL)}">${esc(fmtMoney(perf.periodPL, perf.cur, { plus: true }))}</div>
+          </div>
+          <div class="grid2 mb8">
+            ${kpiBox('区间收益率', `${perf.periodReturnPct >= 0 ? '+' : ''}${perf.periodReturnPct}%`, plClass(perf.periodReturnPct), '<div class="xs mt4">剔除本金进出</div>', '8px 10px')}
+            ${kpiBox('估算年化 (XIRR)', fmtXirr(perf.xirr), perf.xirr === null ? 'tx-mut' : plClass(perf.xirr), xirrSub ? `<div class="xs mt4">${xirrSub}</div>` : '', '8px 10px')}
+          </div>
+          <div class="row-between mb6">
+            <div class="seg c2" style="padding:3px">${[['bar','📊 月度盈亏'],['line','📈 累计曲线']].map(([t,l]) => `<button type="button" style="padding:4px 10px;font-size:11.5px" class="${iv.chartType === t ? 'active' : ''}" onclick="APP.setInvestChartType('${t}')">${l}</button>`).join('')}</div>
+            <span class="xs mono">单位: ${perf.cur}</span>
+          </div>
+          ${renderInvestChartSvg(perf.series, iv.chartType, perf.cur)}
+          ${perf.series.length ? `
+            <button type="button" class="btn xs ghost full mt6" onclick="APP.toggleInvestTable()">${iv.showTable ? '收起月度明细 ▴' : `📋 查看月度明细 (${perf.series.length} 个月) ▾`}</button>
+            ${iv.showTable ? `<div class="mt6" style="border:1px solid var(--border);border-radius:10px;overflow:hidden">
+              <div class="row-between xs b" style="padding:6px 10px;background:#faf9f5"><span>月份（点历史月可补录）</span><span>当月盈亏 / 月末市值</span></div>
+              ${[...perf.series].reverse().map(p => {
+                const isCur = p.month === perf.endMonth;
+                const clickAttr = isCur ? '' : ` onclick="APP.openInvestSnapshotModal('${esc(snapTargetAccId)}', '${esc(p.month)}')"`;
+                return `<div class="snap-row" style="${isCur ? 'cursor:default;background:#fcfbf8' : ''}"${clickAttr}>
+                  <div><div class="row" style="gap:5px"><span class="b mono">${esc(p.month)}</span>${isCur ? '<span class="pill inc">实时</span>' : (p.hasSnap ? `<span class="pill">${p.snapAuto ? '自动' : '补录'}</span>` : '')}</div><div class="xs mono mt4">净投入 ${esc(fmtMoney(p.netFlow, perf.cur, { plus: true }))}</div></div>
+                  <div class="mono" style="text-align:right"><div class="b ${plClass(p.monthPL)}">${esc(fmtMoney(p.monthPL, perf.cur, { plus: true }))}</div><div class="xs mt4">市值 ${esc(fmtMoney(p.endValue, perf.cur))}</div></div>
+                </div>`;
+              }).join('')}
+            </div>` : ''}` : ''}
+        </div>`;
 
       return `
         <div class="card hero">
@@ -1239,6 +1638,7 @@
             <div><div class="hero-stat-lbl">累计盈亏</div><div class="hero-stat-val mono">${esc(fmtMoney(pf.totalPL, base, { plus: true }))} (${pf.totalPL >= 0 ? '+' : ''}${pf.totalPLPct}%)</div></div>
           </div>
         </div>
+        ${perfCard}
         ${renderAllocCard(`${pf.details.length} 个投资账户`, allocItems, base)}
         <div class="row wrap mb10">
           <button type="button" class="btn sm" onclick="APP.openInvestAccountModal()">＋ 新增投资账户</button>
@@ -1252,7 +1652,7 @@
             const ps = d.propStats;
             return `<div class="card" style="padding:12px 14px">${hdr(`<span>🏠 ${esc(acc.name)}</span>`, '<span class="pill">房产净值</span>', ps.equity)}
               <div class="grid2 mt8">${kpiBox('房屋估值', esc(fmtMoney(ps.propertyValue, cur)), '', '', '8px 10px')}${kpiBox('剩余房贷（负债）', esc(fmtMoney(ps.mortgage, cur)), ps.mortgage > 0 ? 'tx-exp' : '', '', '8px 10px')}</div>
-              <div class="grid2 mt6">${kpiBox('累计投入（本息）', esc(fmtMoney(ps.totalInvested, cur)), '', `<div class="xs mono mt4">本金 ${esc(fmtMoney(ps.paidPrincipalTotal, cur))} · 息 ${esc(fmtMoney(ps.paidInterestTotal, cur))}</div>`, '8px 10px')}${kpiBox('累计收益', `${esc(fmtMoney(ps.pl, cur, { plus: true }))} (${ps.pl >= 0 ? '+' : ''}${ps.plPct}%)`, plClass(ps.pl), '<div class="xs mt4">净值 − 累计投入</div>', '8px 10px')}</div>
+              <div class="grid2 mt6">${kpiBox('累计投入（本息）', esc(fmtMoney(ps.totalInvested, cur)), '', `<div class="xs mono mt4">本金 ${esc(fmtMoney(ps.paidPrincipalTotal, cur))} · 息 ${esc(fmtMoney(ps.paidInterestTotal, cur))}</div>`, '8px 10px')}${kpiBox('累计收益', `${esc(fmtMoney(ps.pl, cur, { plus: true }))} (${ps.pl >= 0 ? '+' : ''}${ps.plPct}%)`, plClass(ps.pl), `<div class="xs mono mt4">净值 − 累计投入${d.xirr !== null ? ` · 年化 ${d.xirr >= 0 ? '+' : ''}${d.xirr}%` : ''}</div>`, '8px 10px')}</div>
               ${ps.rent12m > 0 ? `<div class="xs mono mt8" style="background:#faf9f5;padding:7px 10px;border-radius:9px;border:1px solid var(--border)">近一年租金：<b>${esc(fmtMoney(ps.rent12m, cur))}</b>${ps.fee12m > 0 ? ` · 物业费 ${esc(fmtMoney(ps.fee12m, cur))} · 净租金 <b>${esc(fmtMoney(ps.netRent12m, cur))}</b>` : ''}${ps.netYield > 0 ? ` · 净租售比 <b>${ps.netYield}%</b>` : ''}</div>` : ''}
               <div class="row wrap mt10" style="gap:6px"><button type="button" class="btn xs" onclick="APP.openMortgagePayModal('${esc(acc.id)}')">💸 记还贷</button><button type="button" class="btn xs soft" onclick="APP.openPropertyValModal('${esc(acc.id)}')">📊 更新估值/房贷</button><button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 流水</button></div>
             </div>`;
@@ -1261,7 +1661,7 @@
             const holdings = acc.holdings || [];
             return `<div class="card" style="padding:0;overflow:hidden">
               <div style="padding:12px 14px;background:#faf9f5;border-bottom:1px solid var(--border)">${hdr(`<span>${esc(acc.name)}</span>`, '<span class="pill inc">持仓报价</span>', d.value)}
-                <div class="row-between mt8 xs mono" style="flex-wrap:wrap;gap:6px"><span>可用现金：<b>${esc(fmtMoney(d.cash, cur))}</b>${d.realized > 0 ? ` (含息/分红 ${esc(fmtMoney(d.realized, cur))})` : ''} · 持仓：<b>${esc(fmtMoney(d.holdingsStats.marketValue, cur))}</b></span><span class="b ${pCls}">盈亏 ${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)</span></div>
+                <div class="row-between mt8 xs mono" style="flex-wrap:wrap;gap:6px"><span>可用现金：<b>${esc(fmtMoney(d.cash, cur))}</b>${d.realized > 0 ? ` (含息/分红 ${esc(fmtMoney(d.realized, cur))})` : ''} · 持仓：<b>${esc(fmtMoney(d.holdingsStats.marketValue, cur))}</b></span><span class="b ${pCls}">盈亏 ${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)${d.xirr !== null ? ` · 年化 ${d.xirr >= 0 ? '+' : ''}${d.xirr}%` : ''}</span></div>
               </div>
               <div class="hold-item" style="background:#fcfbf8" onclick="APP.openBrokerCashModal('${esc(acc.id)}')"><div class="flex1"><div class="b" style="font-size:13px">💵 账户可用现金</div><div class="xs mt4">点击更新现金余额，可选将差额记为利息/分红收益</div></div><div class="row" style="gap:6px;flex-shrink:0"><span class="b mono" style="font-size:14.5px">${esc(fmtMoney(d.cash, cur))}</span><span class="xs">✏️</span></div></div>
               ${!holdings.length ? `<div class="empty sm" style="padding:18px 12px">暂无持仓股票，点下方「＋ 添加持仓」录入股票代码（如 NVDA、VOO、QQQ）与股数。</div>` : holdings.map(h => {
@@ -1272,7 +1672,7 @@
             </div>`;
           }
           return `<div class="card" style="padding:12px 14px">${hdr(`<span>${esc(acc.name)}</span>`, '<span class="pill">手动市值</span>', d.value)}
-            <div class="grid2 mt8">${kpiBox('净投入本金', esc(fmtMoney(d.netPrincipal, cur)), '', '', '8px 10px')}${kpiBox('累计收益', `${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)`, pCls, '', '8px 10px')}</div>
+            <div class="grid2 mt8">${kpiBox('净投入本金', esc(fmtMoney(d.netPrincipal, cur)), '', '', '8px 10px')}${kpiBox('累计收益', `${esc(fmtMoney(d.pl, cur, { plus: true }))} (${d.pl >= 0 ? '+' : ''}${d.plPct}%)`, pCls, d.xirr !== null ? `<div class="xs mono mt4">估算年化 ${d.xirr >= 0 ? '+' : ''}${d.xirr}%</div>` : '', '8px 10px')}</div>
             <div class="row-between mt8"><span class="xs">${acc.valuationUpdatedAt ? `市值更新于 ${esc(acc.valuationUpdatedAt)}` : '按账面余额计价'}</span><div class="row" style="gap:6px"><button type="button" class="btn xs soft" onclick="APP.openValuationModal('${esc(acc.id)}')">📊 更新市值</button><button type="button" class="btn xs ghost" onclick="APP.jumpToAccountTx('${esc(acc.id)}')">📋 流水</button></div></div>
           </div>`;
         }).join('')}`;
@@ -1661,6 +2061,38 @@
           </div>`,
         };
       },
+      investSnapshot(data) {
+        const investAccs = state.accounts.filter(a => a.group === 'invest' && !a.archived).sort((a, b) => (a.order || 0) - (b.order || 0));
+        if (!investAccs.length) return null;
+        const acc = investAccs.find(a => a.id === data.accId) || investAccs[0];
+        const curM = monthOnly(nowDateTimeStr()), defM = data.month || shiftMonth(curM, -1);
+        const existing = (state.investSnapshots || []).find(s => s.accountId === acc.id && s.month === defM);
+        const mode = data.mode || (existing ? existing.mode : (data.defaultMode || 'value'));
+        const defVal = data.draftVal !== undefined ? data.draftVal : (existing ? (mode === 'pl' ? (existing.monthPL ?? '') : (existing.value ?? '')) : '');
+        const defNote = data.draftNote !== undefined ? data.draftNote : (existing ? existing.note : '');
+        const accSnaps = (state.investSnapshots || []).filter(s => s.accountId === acc.id).sort((a, b) => b.month.localeCompare(a.month));
+        return {
+          title: '📝 补录历史月度投资收益',
+          body: `<div class="col" style="gap:10px">
+            <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 仅用于完善历史收益曲线与月度报表，<b>不会修改你当前的账户余额</b>。美股账户在每次刷新股价或加减仓时也会自动沉淀当月快照。</div>
+            <div class="grid2">
+              ${fld('投资账户', `<select id="snap-acc" class="sel sm" onchange="APP.onSnapFormChange()">${accOpts(investAccs, acc.id, a => `${esc(a.name)} [${a.currency}]`)}</select>`)}
+              ${fld('历史月份', `<input id="snap-month" type="month" max="${esc(shiftMonth(curM, -1))}" class="inp sm" value="${esc(defM)}" onchange="APP.onSnapFormChange()" />`)}
+            </div>
+            ${fld('补录方式', `<div class="seg c2"><button type="button" class="${mode === 'value' ? 'active' : ''}" onclick="APP.setSnapMode('value')">📊 按月末总市值</button><button type="button" class="${mode === 'pl' ? 'active' : ''}" onclick="APP.setSnapMode('pl')">💰 按当月盈亏额</button></div>`)}
+            ${fld(mode === 'value' ? `该月末账户总市值 (${acc.currency})` : `该月实际盈亏金额 (${acc.currency}，亏损填负数)`, `<input id="snap-val" type="number" step="0.01" inputmode="decimal" class="inp mono" placeholder="${mode === 'value' ? '例如 52500.00' : '例如 1200 或 -350'}" value="${esc(defVal)}" />`, mode === 'value' ? '填该月末包含现金与持仓的总市值（房产填净值），系统会自动剔除本金转入/转出算出当月盈亏。' : '直接记录该月赚了或亏了多少钱，后续月份自动衔接守恒。')}
+            ${fld('备注（可选）', `<input id="snap-note" type="text" class="inp sm" placeholder="例如 10月券商月结单" value="${esc(defNote)}" />`)}
+            <button type="button" class="btn full" onclick="APP.saveInvestSnapshot()">保存月度快照</button>
+            ${accSnaps.length ? `<div class="mt4" style="border:1px solid var(--border);border-radius:10px;overflow:hidden">
+              <div class="row-between xs b" style="padding:6px 10px;background:#faf9f5"><span>「${esc(acc.name)}」已存快照 (${accSnaps.length})</span><span>点击编辑 / 删除</span></div>
+              ${accSnaps.map(s => `<div class="snap-row" onclick="APP.openInvestSnapshotModal('${esc(acc.id)}', '${esc(s.month)}')">
+                <div><span class="b mono">${esc(s.month)}</span> <span class="pill">${s.auto ? '自动' : (s.mode === 'pl' ? '当月盈亏' : '月末市值')}</span>${s.note && s.note !== '自动快照' ? `<span class="xs"> · ${esc(s.note)}</span>` : ''}</div>
+                <div class="row" style="gap:6px"><span class="b mono ${s.mode === 'pl' ? plClass(s.monthPL || 0) : ''}">${s.mode === 'pl' ? esc(fmtMoney(s.monthPL || 0, acc.currency, { plus: true })) : esc(fmtMoney(s.value || 0, acc.currency))}</span><button type="button" class="btn xs danger" onclick="event.stopPropagation();APP.deleteInvestSnapshot('${esc(s.id)}')">删</button></div>
+              </div>`).join('')}
+            </div>` : ''}
+          </div>`,
+        };
+      },
       importPreview() {
         const p = ui.importPreview; if (!p) return null;
         return {
@@ -1988,7 +2420,7 @@
           const buyAmt = round2(shares * avgCost);
           if ($('hold-deduct-cash') && $('hold-deduct-cash').checked && buyAmt > 0) pushTx({ type: 'adjust', date: nowStr, accountId: acc.id, currency: acc.currency, amount: -buyAmt, note: `建仓买入 ${sym} ${shares}股 @ ${avgCost}` });
         }
-        acc.updatedAt = nowTs(); commit(`已保存持仓 ${sym}`);
+        acc.updatedAt = nowTs(); recordHoldingsAutoSnapshot(acc); commit(`已保存持仓 ${sym}`);
       },
       openTradeModal(accId, holdingId, side = 'buy') { this.openModal('trade', { accId, holdingId, side }); },
       setTradeSide(side) {
@@ -2022,7 +2454,7 @@
           const cost = round2(sh * pr + fee), nSh = round4(h.shares + sh);
           h.avgCost = round4((h.shares * h.avgCost + cost) / nSh); h.shares = nSh; if (!(h.price > 0)) h.price = pr;
           pushTx({ type: 'adjust', date: nowStr, accountId: acc.id, currency: acc.currency, amount: -cost, note: `加仓 ${h.symbol} +${sh}股 @ ${pr}${fee > 0 ? ` (费${fee})` : ''}` });
-          acc.updatedAt = nowTs(); commit(`✅ 已加仓 ${h.symbol} +${sh}股，扣除现金 ${fmtMoney(cost, acc.currency)}`);
+          acc.updatedAt = nowTs(); recordHoldingsAutoSnapshot(acc); commit(`✅ 已加仓 ${h.symbol} +${sh}股，扣除现金 ${fmtMoney(cost, acc.currency)}`);
         } else {
           if (sh > h.shares + 1e-6) return showToast(`卖出股数不能超过当前持仓 (${h.shares} 股)`, 'err');
           const proc = round2(Math.max(0, sh * pr - fee)), costSold = round2(sh * h.avgCost), pl = round2(proc - costSold), rem = round4(h.shares - sh);
@@ -2033,12 +2465,12 @@
           } else {
             pushTx({ type: 'adjust', date: nowStr, accountId: acc.id, currency: acc.currency, amount: proc, note: `减仓 ${h.symbol} -${sh}股 @ ${pr}${pl < 0 ? ` (盈亏 ${pl})` : ''}` });
           }
-          acc.updatedAt = nowTs(); commit(`✅ 已减仓 ${h.symbol} -${sh}股，回流现金 ${fmtMoney(proc, acc.currency)}`);
+          acc.updatedAt = nowTs(); recordHoldingsAutoSnapshot(acc); commit(`✅ 已减仓 ${h.symbol} -${sh}股，回流现金 ${fmtMoney(proc, acc.currency)}`);
         }
       },
       deleteHolding(accId, holdingId) {
         const acc = getAccountById(accId); if (!acc || !Array.isArray(acc.holdings)) return;
-        acc.holdings = acc.holdings.filter(x => x.id !== holdingId); acc.updatedAt = nowTs(); commit('已删除持仓');
+        acc.holdings = acc.holdings.filter(x => x.id !== holdingId); acc.updatedAt = nowTs(); recordHoldingsAutoSnapshot(acc); commit('已删除持仓');
       },
       openBrokerCashModal(accId) { const cur = computeAccountBalances()[accId] || 0; this.openModal('brokerCash', { accId, mode: cur > 0 ? 'interest' : 'adjust', subCat: '利息收入' }); },
       setBrokerCashMode(mode) {
@@ -2060,6 +2492,7 @@
             msg = `已记入 ${subCat} ${fmtMoney(delta, acc.currency, { plus: true })}，现现金 ${fmtMoney(target, acc.currency)}`;
           } else pushTx({ type: 'adjust', accountId: acc.id, currency: acc.currency, amount: delta, note: note || '更新券商可用现金' });
         }
+        recordHoldingsAutoSnapshot(acc);
         commit(msg);
       },
       openValuationModal(accId) { this.openModal('valuation', { accId }); },
@@ -2087,13 +2520,65 @@
             if (p > 0) { h.price = round2(p); h.dayChangePct = (q.dp !== undefined && q.dp !== null && !Number.isNaN(Number(q.dp))) ? round2(q.dp) : null; h.priceUpdatedAt = nowStr; ok++; }
           } catch (e) {}
         }));
-        if (ok > 0) { const ts = nowTs(); targets.forEach(({ acc }) => { acc.updatedAt = ts; }); commit(`✅ 已更新 ${ok}/${targets.length} 只股票最新报价`, false); }
+        if (ok > 0) { const ts = nowTs(); const touched = new Set(); targets.forEach(({ acc }) => { acc.updatedAt = ts; if (!touched.has(acc.id)) { touched.add(acc.id); recordHoldingsAutoSnapshot(acc); } }); commit(`✅ 已更新 ${ok}/${targets.length} 只股票最新报价`, false); }
         else showToast('刷新失败：请检查 API Key 或股票代码（美股如 NVDA / VOO）', 'err');
+      },
+      setInvestChartAccount(accId) { ui.invest.accountId = accId || 'ALL'; render(); },
+      setInvestChartRange(range) { ui.invest.range = range; render(); },
+      setInvestChartType(type) { ui.invest.chartType = type === 'line' ? 'line' : 'bar'; render(); },
+      toggleInvestTable() { ui.invest.showTable = !ui.invest.showTable; render(); },
+      openInvestSnapshotModal(accId, month) {
+        const investAccs = state.accounts.filter(a => a.group === 'invest' && !a.archived);
+        if (!investAccs.length) return showToast('请先创建一个投资账户', 'err');
+        const targetId = investAccs.some(a => a.id === accId) ? accId : (ui.invest.accountId !== 'ALL' && investAccs.some(a => a.id === ui.invest.accountId) ? ui.invest.accountId : investAccs[0].id);
+        this.openModal('investSnapshot', { accId: targetId, month: month || shiftMonth(monthOnly(nowDateTimeStr()), -1) });
+      },
+      onSnapFormChange() {
+        if (!ui.modal || ui.modal.type !== 'investSnapshot') return;
+        const accId = $('snap-acc') ? $('snap-acc').value : ui.modal.data.accId;
+        const month = $('snap-month') ? $('snap-month').value : ui.modal.data.month;
+        ui.modal.data = { accId, month };
+        renderModal();
+      },
+      setSnapMode(mode) {
+        if (!ui.modal || ui.modal.type !== 'investSnapshot') return;
+        ui.modal.data.mode = mode === 'pl' ? 'pl' : 'value';
+        if ($('snap-val')) ui.modal.data.draftVal = $('snap-val').value;
+        if ($('snap-note')) ui.modal.data.draftNote = $('snap-note').value;
+        renderModal();
+      },
+      saveInvestSnapshot() {
+        const accId = $('snap-acc') && $('snap-acc').value, month = ($('snap-month') && $('snap-month').value || '').trim().slice(0, 7);
+        const acc = getAccountById(accId); if (!acc) return showToast('请选择投资账户', 'err');
+        if (!/^\d{4}-\d{2}$/.test(month)) return showToast('请选择有效月份', 'err');
+        if (month >= monthOnly(nowDateTimeStr())) return showToast('当前及未来月份由实时市值自动计算，请选择历史月份', 'err');
+        const mode = (ui.modal && ui.modal.data && ui.modal.data.mode) === 'pl' ? 'pl' : 'value';
+        const val = round2(parseFloat($('snap-val').value));
+        if (Number.isNaN(val)) return showToast('请输入有效金额', 'err');
+        if (mode === 'value' && val < 0) return showToast('月末市值不能为负数', 'err');
+        const note = ($('snap-note') && $('snap-note').value.trim()) || '', id = `snap_${acc.id}_${month}`;
+        if (!Array.isArray(state.investSnapshots)) state.investSnapshots = [];
+        if (state.deletedIds && state.deletedIds[id]) delete state.deletedIds[id];
+        const snap = { id, accountId: acc.id, month, mode, value: mode === 'value' ? val : null, cumPL: null, monthPL: mode === 'pl' ? val : null, note, auto: false, updatedAt: nowTs() };
+        const idx = state.investSnapshots.findIndex(s => s.id === id);
+        if (idx >= 0) state.investSnapshots[idx] = snap; else state.investSnapshots.push(snap);
+        state.investSnapshots.sort((a, b) => a.month.localeCompare(b.month));
+        ui.modal.data = { accId: acc.id, month: shiftMonth(month, -1), defaultMode: mode };
+        commit(`✅ 已保存「${acc.name}」${month} 月度快照`, false);
+      },
+      deleteInvestSnapshot(snapId) {
+        if (!Array.isArray(state.investSnapshots)) return;
+        state.investSnapshots = state.investSnapshots.filter(s => s.id !== snapId);
+        if (!state.deletedIds) state.deletedIds = {};
+        state.deletedIds[snapId] = nowTs();
+        if (ui.modal && ui.modal.type === 'investSnapshot') { delete ui.modal.data.draftVal; delete ui.modal.data.draftNote; }
+        commit('已删除月度快照', false);
       },
       deleteAccount(id) {
         if (state.transactions.some(t => t.accountId === id || t.fromAccountId === id || t.toAccountId === id)) return showToast('该账户已有历史流水，请勾选「归档」代替删除', 'err');
         if (state.accounts.length <= 1) return showToast('至少保留一个账户', 'err');
         state.accounts = state.accounts.filter(a => a.id !== id);
+        if (Array.isArray(state.investSnapshots)) state.investSnapshots = state.investSnapshots.filter(s => s.accountId !== id);
         if (!state.deletedIds) state.deletedIds = {};
         state.deletedIds[id] = nowTs();
         commit('已删除账户');
