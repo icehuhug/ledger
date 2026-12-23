@@ -598,7 +598,7 @@ test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> 
     assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2300);
     assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 300);
 
-    // Step 4: Sell 5 shares @ $130 -> returns $550 cost + $100 realized profit to cash!
+    // Step 4: Sell 5 shares @ $130 -> returns $550 cost + $100 realized profit via valuation (NOT daily income report!)
     APP.openTradeModal(ibkr.id, nvda.id, 'sell');
     $('trade-shares').value = '5';
     $('trade-price').value = '130';
@@ -609,6 +609,20 @@ test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> 
     assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2000);
     assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 2300);
     assert.equal(T.computeInvestmentPortfolio('USD').totalPL, 300); // $200 unrealized + $100 realized
+    assert.equal(T.summarizeTransactions(T.state.transactions, 'USD', T.state.fx).income, 0, 'Stock sell gain must NOT pollute daily income report');
+
+    // Step 5: Sell remaining 10 shares at a LOSS @ $80 (cost $1100, proceeds $800, loss -$300)
+    APP.openTradeModal(ibkr.id, nvda.id, 'sell');
+    $('trade-shares').value = '10';
+    $('trade-price').value = '80';
+    $('trade-fee').value = '0';
+    APP.executeTrade(ibkr.id, nvda.id);
+    assert.equal(ibkr.holdings.length, 0);
+    assert.equal(T.computeAccountBalances()[ibkr.id], 1800); // $1000 + $800
+    assert.equal(T.computeInvestmentPortfolio('USD').totalCost, 2000, 'Principal cost conserved on loss sell');
+    assert.equal(T.computeInvestmentPortfolio('USD').totalValue, 1800);
+    assert.equal(T.computeInvestmentPortfolio('USD').totalPL, -200, 'Net realized P/L (+$100 - $300 = -$200) strictly preserved');
+    assert.equal(T.summarizeTransactions(T.state.transactions, 'USD', T.state.fx).expense, 0, 'Stock sell loss must NOT pollute daily expense report');
   } finally {
     app.close();
   }
