@@ -13,10 +13,10 @@ const EXPOSE = [
   'DEFAULT_CATEGORIES', 'DEFAULT_ACCOUNTS',
   'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
   'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey',
-  'buildDefaultState', 'normalizeState', 'loadState', 'saveState',
-  'computeAccountBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'getAccountDisplayValue', 'getPropertyStats', 'filterTransactionsForPeriod',
+  'buildDefaultState', 'normalizeState', 'mergeStates', 'loadState', 'saveState',
+  'computeAccountBalances', 'computeAccountRunningBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'getAccountDisplayValue', 'getPropertyStats', 'filterTransactionsForPeriod',
   'summarizeTransactions', 'buildCategoryBreakdown', 'buildTrendSeries',
-  'parseSuishoujiXlsx', 'pushGist', 'pullGist', 'render', 'renderModal',
+  'parseSuishoujiXlsx', 'pushGist', 'pullGist', 'autoSyncTick', 'render', 'renderModal',
 ];
 
 function buildInjection() {

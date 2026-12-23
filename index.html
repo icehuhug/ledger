@@ -322,6 +322,7 @@
     .tx-right { text-align: right; flex-shrink: 0; }
     .tx-amt { font-size: 14.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
     .tx-eq { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+    .tx-bal { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
 
     /* Accounts */
     .acc-item {
@@ -386,9 +387,17 @@
     }
     .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s; }
     .subcat-box {
-      margin: 4px 0 6px 14px; padding: 8px 10px;
+      margin: 4px 0 6px 14px; padding: 6px 8px;
       background: #faf9f5; border-left: 3px solid var(--primary-bd); border-radius: 0 10px 10px 0;
     }
+    .subcat-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 6px; border-radius: 7px; font-size: 12.5px; cursor: pointer;
+      transition: background 0.12s;
+    }
+    .subcat-row:hover, .subcat-row:active { background: #efede6; }
+    .cloud-dot.warn { background: #d97706; }
+    .cloud-dot.busy { background: #2563eb; }
 
     /* KPI Strip */
     .kpi-card {
@@ -479,13 +488,21 @@
       // =====================================================================
       // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
       // =====================================================================
-      const STORAGE_KEY   = 'simple_ledger_pwa_v1';
-      const TOKEN_KEY     = 'simple_ledger_gh_token';
-      const GIST_KEY      = 'simple_ledger_gh_gist_id';
-      const LAST_SYNC_KEY = 'simple_ledger_gh_last_sync';
-      const FINNHUB_KEY   = 'simple_ledger_finnhub_key';
-      const GIST_FILENAME = 'simple_ledger_sync_data.json';
-      const AUTH_KEYS     = { token: TOKEN_KEY, id: GIST_KEY, last: LAST_SYNC_KEY };
+      const STORAGE_KEY        = 'simple_ledger_pwa_v1';
+      const TOKEN_KEY          = 'simple_ledger_gh_token';
+      const GIST_KEY           = 'simple_ledger_gh_gist_id';
+      const LAST_SYNC_KEY      = 'simple_ledger_gh_last_sync';
+      const REMOTE_UPDATED_KEY = 'simple_ledger_gh_remote_updated';
+      const DIRTY_KEY          = 'simple_ledger_gh_dirty';
+      const FINNHUB_KEY        = 'simple_ledger_finnhub_key';
+      const GIST_FILENAME      = 'simple_ledger_sync_data.json';
+      const AUTH_KEYS          = {
+        token: TOKEN_KEY,
+        id: GIST_KEY,
+        last: LAST_SYNC_KEY,
+        remoteUpdated: REMOTE_UPDATED_KEY,
+        dirty: DIRTY_KEY,
+      };
 
       const CURRENCIES = {
         AUD: { code: 'AUD', symbol: 'A$',  label: '澳元', flag: '🇦🇺' },
@@ -582,6 +599,7 @@
       const esc = s => String(s == null ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      const escJs = s => esc(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 
       function uid(prefix) {
         return prefix + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
@@ -697,9 +715,11 @@
       // =====================================================================
       function getGhAuth() {
         return {
-          token: (localStorage.getItem(TOKEN_KEY) || '').trim(),
-          id:    (localStorage.getItem(GIST_KEY) || '').trim(),
-          last:  (localStorage.getItem(LAST_SYNC_KEY) || '').trim(),
+          token:         (localStorage.getItem(TOKEN_KEY) || '').trim(),
+          id:            (localStorage.getItem(GIST_KEY) || '').trim(),
+          last:          (localStorage.getItem(LAST_SYNC_KEY) || '').trim(),
+          remoteUpdated: (localStorage.getItem(REMOTE_UPDATED_KEY) || '').trim(),
+          dirty:         (localStorage.getItem(DIRTY_KEY) || '').trim(),
         };
       }
 
@@ -745,6 +765,24 @@
       // =====================================================================
       // 4. STATE MANAGEMENT & PERSISTENCE
       // =====================================================================
+      let _lastTs = 0;
+      function nowTs() {
+        const t = Date.now();
+        _lastTs = t > _lastTs ? t : _lastTs + 1;
+        return _lastTs;
+      }
+
+      function pruneDeletedIds(map) {
+        if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+        const cutoff = Date.now() - 90 * 86400000;
+        const out = {};
+        for (const [k, v] of Object.entries(map)) {
+          const ts = Number(v) || 0;
+          if (k && ts > cutoff) out[String(k)] = ts;
+        }
+        return out;
+      }
+
       function buildDefaultState() {
         return {
           version: 1,
@@ -759,6 +797,14 @@
           accounts: JSON.parse(JSON.stringify(DEFAULT_ACCOUNTS)),
           categories: JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)),
           transactions: [],
+          deletedIds: {},
+          meta: {
+            updatedAt: 0,
+            categoriesUpdatedAt: 0,
+            fxUpdatedAt: 0,
+            settingsUpdatedAt: 0,
+            replacedAt: 0,
+          },
         };
       }
 
@@ -808,6 +854,7 @@
                   paidPrincipalInit: Math.max(0, round2(a.paidPrincipalInit || 0)),
                   paidInterestInit: Math.max(0, round2(a.paidInterestInit || 0)),
                   holdings,
+                  updatedAt: Number(a.updatedAt) || 0,
                 };
               })
             : def.accounts,
@@ -855,14 +902,122 @@
                 toAmount: t.toAmount !== undefined && t.toAmount !== null ? round2(t.toAmount) : undefined,
                 fxRate: Number(t.fxRate) > 0 ? Number(t.fxRate) : undefined,
                 note: t.note ? String(t.note) : '',
+                updatedAt: Number(t.updatedAt) || 0,
               }))
             : [],
+          deletedIds: pruneDeletedIds(raw.deletedIds),
+          meta: {
+            updatedAt: Number(raw.meta && raw.meta.updatedAt) || 0,
+            categoriesUpdatedAt: Number(raw.meta && raw.meta.categoriesUpdatedAt) || 0,
+            fxUpdatedAt: Number(raw.meta && raw.meta.fxUpdatedAt) || 0,
+            settingsUpdatedAt: Number(raw.meta && raw.meta.settingsUpdatedAt) || 0,
+            replacedAt: Number(raw.meta && raw.meta.replacedAt) || 0,
+          },
         };
         return s;
       }
 
+      function isFreshDefaultState(s) {
+        return !s.transactions.length && !(s.meta && s.meta.updatedAt) && !Object.keys(s.deletedIds || {}).length;
+      }
+
+      function mergeStates(localRaw, remoteRaw, preferLocalOnTie = true) {
+        const local = normalizeState(localRaw);
+        const remote = normalizeState(remoteRaw);
+        if (isFreshDefaultState(local) && !isFreshDefaultState(remote)) return remote;
+        if (isFreshDefaultState(remote) && !isFreshDefaultState(local)) return local;
+
+        const lRep = (local.meta && local.meta.replacedAt) || 0;
+        const rRep = (remote.meta && remote.meta.replacedAt) || 0;
+        const lUpd = (local.meta && local.meta.updatedAt) || 0;
+        const rUpd = (remote.meta && remote.meta.updatedAt) || 0;
+        if (lRep > rRep && lRep > rUpd) return local;
+        if (rRep > lRep && rRep > lUpd) return remote;
+
+        // Union tombstones (keep newest deletion timestamp per id)
+        const deletedIds = {};
+        for (const [k, v] of Object.entries(remote.deletedIds || {})) deletedIds[k] = Number(v) || 0;
+        for (const [k, v] of Object.entries(local.deletedIds || {})) {
+          deletedIds[k] = Math.max(deletedIds[k] || 0, Number(v) || 0);
+        }
+        const prunedDel = pruneDeletedIds(deletedIds);
+
+        // Merge transactions by id
+        const txMap = new Map();
+        for (const t of remote.transactions) txMap.set(t.id, t);
+        for (const t of local.transactions) {
+          const ex = txMap.get(t.id);
+          if (!ex) {
+            txMap.set(t.id, t);
+          } else {
+            const lt = Number(t.updatedAt) || 0;
+            const rt = Number(ex.updatedAt) || 0;
+            if (lt > rt || (lt === rt && preferLocalOnTie)) txMap.set(t.id, t);
+          }
+        }
+        const mergedTxs = Array.from(txMap.values())
+          .filter(t => !(prunedDel[t.id] && prunedDel[t.id] >= (Number(t.updatedAt) || 0)))
+          .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+        // Collect referenced account ids so we never orphan a transaction's account
+        const usedAccIds = new Set();
+        for (const t of mergedTxs) {
+          if (t.accountId) usedAccIds.add(t.accountId);
+          if (t.fromAccountId) usedAccIds.add(t.fromAccountId);
+          if (t.toAccountId) usedAccIds.add(t.toAccountId);
+        }
+
+        // Merge accounts by id
+        const accMap = new Map();
+        for (const a of remote.accounts) accMap.set(a.id, a);
+        for (const a of local.accounts) {
+          const ex = accMap.get(a.id);
+          if (!ex) {
+            accMap.set(a.id, a);
+          } else {
+            const lt = Number(a.updatedAt) || 0;
+            const rt = Number(ex.updatedAt) || 0;
+            if (lt > rt || (lt === rt && preferLocalOnTie)) accMap.set(a.id, a);
+          }
+        }
+        const mergedAccs = Array.from(accMap.values())
+          .filter(a => usedAccIds.has(a.id) || !(prunedDel[a.id] && prunedDel[a.id] >= (Number(a.updatedAt) || 0)))
+          .sort((a, b) => (a.order || 0) - (b.order || 0));
+
+        const pickNewer = (lTs, rTs, lVal, rVal) => {
+          if (lTs > rTs) return lVal;
+          if (rTs > lTs) return rVal;
+          return preferLocalOnTie ? lVal : rVal;
+        };
+        const lMeta = local.meta || {};
+        const rMeta = remote.meta || {};
+        const useLocalSettings = (lMeta.settingsUpdatedAt || 0) > (rMeta.settingsUpdatedAt || 0)
+          || ((lMeta.settingsUpdatedAt || 0) === (rMeta.settingsUpdatedAt || 0) && preferLocalOnTie);
+
+        return normalizeState({
+          version: 1,
+          baseCurrency: useLocalSettings ? local.baseCurrency : remote.baseCurrency,
+          includePropertyInTotals: useLocalSettings ? local.includePropertyInTotals : remote.includePropertyInTotals,
+          fx: pickNewer(lMeta.fxUpdatedAt || 0, rMeta.fxUpdatedAt || 0, local.fx, remote.fx),
+          accounts: mergedAccs.length ? mergedAccs : local.accounts,
+          categories: pickNewer(lMeta.categoriesUpdatedAt || 0, rMeta.categoriesUpdatedAt || 0, local.categories, remote.categories),
+          transactions: mergedTxs,
+          deletedIds: prunedDel,
+          meta: {
+            updatedAt: Math.max(lUpd, rUpd),
+            categoriesUpdatedAt: Math.max(lMeta.categoriesUpdatedAt || 0, rMeta.categoriesUpdatedAt || 0),
+            fxUpdatedAt: Math.max(lMeta.fxUpdatedAt || 0, rMeta.fxUpdatedAt || 0),
+            settingsUpdatedAt: Math.max(lMeta.settingsUpdatedAt || 0, rMeta.settingsUpdatedAt || 0),
+            replacedAt: Math.max(lRep, rRep),
+          },
+        });
+      }
+
       let state = buildDefaultState();
       let syncDebounce = null;
+      let syncInFlight = false;
+      let pushQueued = false;
+      let lastAutoCheckMs = 0;
 
       function loadState() {
         try {
@@ -876,6 +1031,10 @@
       }
 
       function saveState(autoSync = true) {
+        if (autoSync) {
+          if (!state.meta) state.meta = {};
+          state.meta.updatedAt = nowTs();
+        }
         try {
           localStorage.setItem(STORAGE_KEY, serializeSafe(state));
         } catch (e) {
@@ -883,8 +1042,10 @@
           return;
         }
         if (autoSync && getGhAuth().token) {
+          setGhAuth({ dirty: '1' });
+          updateSyncButton();
           clearTimeout(syncDebounce);
-          syncDebounce = setTimeout(() => pushGist(true), 2200);
+          syncDebounce = setTimeout(() => pushGist(true), 1200);
         }
       }
 
@@ -909,6 +1070,36 @@
           }
         }
         return bal;
+      }
+
+      function computeAccountRunningBalances(accId, txList = state.transactions) {
+        const map = {};
+        if (!accId) return map;
+        const indexed = [];
+        for (let i = 0; i < txList.length; i++) {
+          const t = txList[i];
+          if (t.type === 'transfer') {
+            if (t.fromAccountId === accId || t.toAccountId === accId) indexed.push({ t, idx: i });
+          } else if (t.accountId === accId) {
+            indexed.push({ t, idx: i });
+          }
+        }
+        // Chronological ascending: older date first; identical timestamp uses larger array index (older entry) first
+        indexed.sort((a, b) => String(a.t.date).localeCompare(String(b.t.date)) || (b.idx - a.idx));
+        let bal = 0;
+        for (const { t } of indexed) {
+          const amt = Number(t.amount) || 0;
+          if (t.type === 'income' || t.type === 'adjust') {
+            bal = round2(bal + amt);
+          } else if (t.type === 'expense') {
+            bal = round2(bal - amt);
+          } else if (t.type === 'transfer') {
+            if (t.fromAccountId === accId) bal = round2(bal - amt);
+            if (t.toAccountId === accId) bal = round2(bal + (t.toAmount !== undefined ? Number(t.toAmount) : amt));
+          }
+          map[t.id] = bal;
+        }
+        return map;
       }
 
       function getAccountHoldingsStats(acc) {
@@ -1594,6 +1785,7 @@
           type: 'all',
           accountId: 'all',
           currency: 'all',
+          reportDrill: null,      // { granularity, periodKey, type, cat1, cat2, currency }
         },
         showAllMonthTx: false,
         report: {
@@ -1764,17 +1956,28 @@
       // =====================================================================
       // 9. TAB VIEWS
       // =====================================================================
+      function updateSyncButton() {
+        const auth = getGhAuth();
+        const syncBtn = $('sync-btn');
+        if (!syncBtn) return;
+        if (!auth.token) {
+          syncBtn.innerHTML = '☁️ 同步';
+        } else if (syncInFlight) {
+          syncBtn.innerHTML = '<span class="cloud-dot busy"></span>同步中';
+        } else if (auth.dirty === '1') {
+          syncBtn.innerHTML = '<span class="cloud-dot warn"></span>待同步';
+        } else if (auth.id) {
+          syncBtn.innerHTML = '<span class="cloud-dot"></span>自动同步';
+        } else {
+          syncBtn.innerHTML = '☁️ 同步';
+        }
+      }
+
       function renderTopbarAndNav() {
         const cur = CURRENCIES[state.baseCurrency];
         const fxBtn = $('fx-btn');
         if (fxBtn) fxBtn.textContent = `${cur.symbol} ${cur.code} · 汇率`;
-        const auth = getGhAuth();
-        const syncBtn = $('sync-btn');
-        if (syncBtn) {
-          syncBtn.innerHTML = (auth.token && auth.id)
-            ? '<span class="cloud-dot"></span>已连云'
-            : '☁️ 同步';
-        }
+        updateSyncButton();
 
         const tabs = [
           { id: 'home',        label: '记账', icon: '✏️' },
@@ -1803,10 +2006,20 @@
         // Filtered transactions for display
         const f = ui.filter;
         const q = f.q.trim().toLowerCase();
+        const drill = f.reportDrill || null;
         const selectedAcc = f.accountId !== 'all' ? getAccountById(f.accountId) : null;
-        const isAllHistory = Boolean(q) || f.accountId !== 'all';
-        const baseList = isAllHistory ? state.transactions : monthTxs;
+        const isAllHistory = !drill && (Boolean(q) || f.accountId !== 'all');
+        const baseList = drill
+          ? filterTransactionsForPeriod(drill.granularity, drill.periodKey, drill.currency)
+          : (isAllHistory ? state.transactions : monthTxs);
+        const idxMap = new Map();
+        state.transactions.forEach((t, i) => idxMap.set(t.id, i));
         const filtered = baseList.filter(t => {
+          if (drill) {
+            if (t.type !== drill.type) return false;
+            if ((t.cat1 || '未分类') !== drill.cat1) return false;
+            if ((t.cat2 || '未细分') !== drill.cat2) return false;
+          }
           if (f.type !== 'all' && t.type !== f.type) return false;
           if (f.currency !== 'all' && t.currency !== f.currency) return false;
           if (f.accountId !== 'all') {
@@ -1822,7 +2035,11 @@
             if (!hay.includes(q)) return false;
           }
           return true;
-        }).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        }).sort((a, b) => String(b.date).localeCompare(String(a.date)) || ((idxMap.get(a.id) ?? 0) - (idxMap.get(b.id) ?? 0)));
+
+        const runningMap = selectedAcc ? computeAccountRunningBalances(selectedAcc.id) : null;
+        const drillCur = drill ? (drill.currency === 'ALL' ? base : drill.currency) : base;
+        const drillSum = drill ? summarizeTransactions(filtered, drillCur, fx) : null;
 
         const limit = ui.showAllMonthTx ? filtered.length : 80;
         const visibleTxs = filtered.slice(0, limit);
@@ -1883,7 +2100,7 @@
             <div class="row mb6">
               <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 搜索全部历史备注、分类、账户..."
                 value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
-              ${(f.q || f.type !== 'all' || f.accountId !== 'all' || f.currency !== 'all') ? `
+              ${(f.q || f.type !== 'all' || f.accountId !== 'all' || f.currency !== 'all' || drill) ? `
                 <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">清空</button>
               ` : ''}
             </div>
@@ -1908,10 +2125,29 @@
             </div>
           </div>
 
+          ${drill ? `
+            <div class="card green" style="padding:10px 12px;margin-bottom:10px">
+              <div class="row-between">
+                <div style="min-width:0">
+                  <div class="b" style="font-size:13px;color:var(--green-tx)">
+                    📊 ${esc(formatPeriodLabel(drill.granularity, drill.periodKey))} · ${esc(getSubCatIcon(drill.type, drill.cat1, drill.cat2))} ${esc(drill.cat2)}（共 ${filtered.length} 笔）
+                  </div>
+                  <div class="xs mono mt4" style="color:var(--green-tx)">
+                    ${esc(drill.cat1)} / ${esc(drill.cat2)} · 合计 ${esc(fmtMoney(drill.type === 'income' ? drillSum.income : drillSum.expense, drillCur))}
+                  </div>
+                </div>
+                <div class="row" style="gap:5px;flex-shrink:0">
+                  <button type="button" class="btn xs soft" onclick="APP.returnToReport()">返回报表</button>
+                  <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">清空</button>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
           ${selectedAcc ? `
             <div class="card blue" style="padding:9px 12px;margin-bottom:10px">
               <div class="row-between">
-                <span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔）</span>
+                <span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔 · 含笔后余额）</span>
                 <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">返回本月</button>
               </div>
             </div>
@@ -1934,7 +2170,7 @@
             </div>
           ` : `
             <div class="row-between sm" style="padding:0 4px">
-              <span>${selectedAcc ? `${esc(selectedAcc.name)} 全部历史共 ${filtered.length} 笔` : (q ? `全局搜索匹配 ${filtered.length} 笔` : `${formatPeriodLabel('month', ui.homeMonth)} 共 ${filtered.length} 笔`)}</span>
+              <span>${drill ? `${formatPeriodLabel(drill.granularity, drill.periodKey)} · ${esc(drill.cat2)} 共 ${filtered.length} 笔` : (selectedAcc ? `${esc(selectedAcc.name)} 全部历史共 ${filtered.length} 笔` : (q ? `全局搜索匹配 ${filtered.length} 笔` : `${formatPeriodLabel('month', ui.homeMonth)} 共 ${filtered.length} 笔`))}</span>
               <span>点击任意一条可编辑或删除</span>
             </div>
             ${dayKeys.map(day => {
@@ -1950,7 +2186,7 @@
                   </span>
                 </div>
                 <div class="tx-list">
-                  ${list.map(t => renderTxRow(t, base, fx)).join('')}
+                  ${list.map(t => renderTxRow(t, base, fx, selectedAcc ? { acc: selectedAcc, rawBal: runningMap[t.id] } : null)).join('')}
                 </div>
               `;
             }).join('')}
@@ -1961,11 +2197,24 @@
         `;
       }
 
-      function renderTxRow(t, base, rate) {
+      function renderTxRow(t, base, rate, accCtx = null) {
+        const balHtml = (accCtx && accCtx.acc && accCtx.rawBal !== undefined)
+          ? (accCtx.acc.investMode === 'property'
+              ? `<div class="tx-bal">剩余房贷 ${esc(fmtMoney(Math.max(0, round2((accCtx.acc.mortgageBase || 0) - accCtx.rawBal)), accCtx.acc.currency))}</div>`
+              : `<div class="tx-bal">余额 ${esc(fmtMoney(accCtx.rawBal, accCtx.acc.currency))}</div>`)
+          : '';
         if (t.type === 'transfer') {
           const fAcc = getAccountById(t.fromAccountId);
           const tAcc = getAccountById(t.toAccountId);
           const isCross = t.toCurrency && t.toCurrency !== t.currency;
+          const isIn = accCtx && accCtx.acc && t.toAccountId === accCtx.acc.id && t.fromAccountId !== accCtx.acc.id;
+          const isOut = accCtx && accCtx.acc && t.fromAccountId === accCtx.acc.id && t.toAccountId !== accCtx.acc.id;
+          const amtText = isIn
+            ? '+' + fmtMoney(t.toAmount !== undefined ? t.toAmount : t.amount, t.toCurrency || t.currency)
+            : (isOut ? '-' + fmtMoney(t.amount, t.currency) : fmtMoney(t.amount, t.currency));
+          const crossSub = isCross
+            ? (isIn ? `← ${fmtMoney(t.amount, t.currency)}` : `→ ${fmtMoney(t.toAmount, t.toCurrency)}`)
+            : '';
           return `
             <div class="tx-item" onclick="APP.openEditTx('${esc(t.id)}')">
               <div class="tx-ico" style="background:var(--blue-bg)">🔄</div>
@@ -1977,8 +2226,9 @@
                 <div class="tx-sub">${esc(t.date.slice(11, 16))}${t.note ? ' · ' + esc(t.note) : ''}</div>
               </div>
               <div class="tx-right">
-                <div class="tx-amt tx-trf">${esc(fmtMoney(t.amount, t.currency))}</div>
-                ${isCross ? `<div class="tx-eq">→ ${esc(fmtMoney(t.toAmount, t.toCurrency))}</div>` : ''}
+                <div class="tx-amt tx-trf">${esc(amtText)}</div>
+                ${crossSub ? `<div class="tx-eq">${esc(crossSub)}</div>` : ''}
+                ${balHtml}
               </div>
             </div>
           `;
@@ -1997,6 +2247,7 @@
               </div>
               <div class="tx-right">
                 <div class="tx-amt" style="color:var(--amber-tx)">${esc(fmtMoney(t.amount, t.currency, { plus: true }))}</div>
+                ${balHtml}
               </div>
             </div>
           `;
@@ -2020,6 +2271,7 @@
                 ${t.type === 'income' ? '+' : '-'}${esc(fmtMoney(t.amount, t.currency))}
               </div>
               ${showEq ? `<div class="tx-eq">≈ ${esc(fmtMoney(eqVal, base))}</div>` : ''}
+              ${balHtml}
             </div>
           </div>
         `;
@@ -2561,9 +2813,12 @@
                       ${isSel ? `
                         <div class="subcat-box">
                           ${it.subList.map(sub => `
-                            <div class="row-between" style="padding:3px 0;font-size:12px">
+                            <div class="subcat-row" onclick="APP.jumpToReportSubcat('${escJs(activeBreakdownType)}', '${escJs(it.name)}', '${escJs(sub.name)}')">
                               <span>${esc(sub.icon || '')} ${esc(sub.name)} <span class="xs">(${sub.count}笔)</span></span>
-                              <span class="mono b">${esc(fmtMoney(sub.amount, targetCur))} <span class="xs">${sub.pctOfParent}%</span></span>
+                              <span class="row" style="gap:4px">
+                                <span class="mono b">${esc(fmtMoney(sub.amount, targetCur))} <span class="xs">${sub.pctOfParent}%</span></span>
+                                <span class="xs" style="color:var(--muted)">›</span>
+                              </span>
                             </div>
                           `).join('')}
                         </div>
@@ -2852,23 +3107,26 @@
           title = '☁️ GitHub 私有 Gist 云同步';
           body = `
             <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">
-              🔒 <b>私人数据隔离</b>：Token 仅存在你本机独立存储键中；账本保存在你自己的 <b>Secret Gist (public: false)</b>，上传和导出均自动脱敏并触发正则安全熔断，别人完全看不到你的账本。
+              🔒 <b>私人数据隔离 + 双人无感自动同步</b><br/>
+              • 两台设备填入同一个 Token 后，<b>打开页面 / 切回前台</b>自动拉取最新账本，<b>记账/修改后约 1 秒</b>自动合并上传，无需手动点同步。<br/>
+              • 支持<b>先拉后合再传</b>：两人各自记账不会互相覆盖，删除也会同步生效。
             </div>
             <label class="lbl">GitHub Token（仅需勾选 gist 权限）</label>
             <input id="g-tk" type="password" class="inp" placeholder="粘贴 ghp_... 或 github_pat_..." value="${esc(auth.token)}" />
             <div class="row-between mt8">
               <div class="xs" style="word-break:break-all">
-                Gist ID：${esc(auth.id || '首次上传自动创建')}<br/>
+                状态：${auth.token ? (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 已填 Token，点下方拉取或上传完成绑定')) : '⚪ 未配置'}<br/>
+                Gist ID：${esc(auth.id || '首次拉取自动查找 / 首次上传自动创建')}<br/>
                 上次同步：${esc(auth.last || '尚未同步')}
               </div>
               ${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}
             </div>
             <div class="grid2 mt12">
-              <button type="button" class="btn" onclick="APP.gistPush()">⬆️ 保存并上传云端</button>
-              <button type="button" class="btn soft" onclick="APP.gistPull()">⬇️ 从云端拉取</button>
+              <button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button>
+              <button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并上传云端</button>
             </div>
             <div class="xs mt10">
-              💡 <b>小技巧</b>：如果你在「备菜助手」里已经生成过带 <code>gist</code> 权限的 GitHub Token，这里可以直接复用同一个 Token！本应用会使用独立文件名 <code>${GIST_FILENAME}</code>，与备菜助手互不干扰。
+              💡 <b>第二个人首次配置</b>：只需粘贴同一个 Token，点一次「🔄 立即拉取 / 绑定」即可自动找到云端账本；之后两边都完全自动同步。
             </div>
           `;
         } else if (type === 'fx') {
@@ -3481,10 +3739,77 @@
         return null;
       }
 
+      async function fetchRemoteGist(auth) {
+        const headers = {
+          Authorization: 'Bearer ' + auth.token,
+          Accept: 'application/vnd.github+json',
+        };
+        let targetUrl = auth.id ? ('https://api.github.com/gists/' + auth.id) : null;
+        let foundId = auth.id;
+        if (!targetUrl) {
+          const res = await fetch('https://api.github.com/gists?per_page=100', { headers, cache: 'no-store' });
+          const errMsg = ghError(res, true);
+          if (errMsg) return { error: errMsg };
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const list = await res.json();
+          const f = Array.isArray(list) ? list.find(g => g.files && g.files[GIST_FILENAME]) : null;
+          if (!f) return { notFound: true, error: '未在你的账号中找到云端账本备份' };
+          targetUrl = f.url || ('https://api.github.com/gists/' + f.id);
+          foundId = f.id;
+        }
+        const detRes = await fetch(targetUrl, { headers, cache: 'no-store' });
+        const errMsg = ghError(detRes, true);
+        if (errMsg) return { error: errMsg };
+        if (!detRes.ok) throw new Error('HTTP ' + detRes.status);
+        const det = await detRes.json();
+        const fObj = det.files && det.files[GIST_FILENAME];
+        if (!fObj) return { error: '云端备份文件为空' };
+        let content = fObj.content;
+        if (fObj.truncated && fObj.raw_url) {
+          const rawRes = await fetch(fObj.raw_url, { headers, cache: 'no-store' });
+          if (!rawRes.ok) throw new Error('拉取大文件失败 HTTP ' + rawRes.status);
+          content = await rawRes.text();
+        }
+        return {
+          id: foundId || det.id || auth.id,
+          updatedAt: det.updated_at || '',
+          content,
+        };
+      }
+
       async function pushGist(silent) {
         const auth = getGhAuth();
         if (!auth.token) return;
+        if (syncInFlight) {
+          pushQueued = true;
+          return;
+        }
+        syncInFlight = true;
+        updateSyncButton();
+        let mergedRemoteChanges = false;
         try {
+          // Pull-before-push smart merge when updating an existing Gist so two people never overwrite each other
+          if (auth.id) {
+            try {
+              const rem = await fetchRemoteGist(auth);
+              if (rem && !rem.error && rem.content) {
+                const remoteChanged = !auth.remoteUpdated || !rem.updatedAt || rem.updatedAt !== auth.remoteUpdated;
+                if (remoteChanged) {
+                  const remoteClean = sanitizeForCloud(JSON.parse(rem.content));
+                  const beforeStr = serializeSafe(state);
+                  state = mergeStates(state, remoteClean, true);
+                  const afterStr = serializeSafe(state);
+                  if (afterStr !== beforeStr) {
+                    mergedRemoteChanges = true;
+                    localStorage.setItem(STORAGE_KEY, afterStr);
+                  }
+                }
+              }
+            } catch (e) {
+              // If pre-pull fails due to transient network error, let PATCH below fail cleanly and keep dirty flag
+            }
+          }
+
           const safeContent = serializeSafe(state);
           const url = auth.id ? ('https://api.github.com/gists/' + auth.id) : 'https://api.github.com/gists';
           const res = await fetch(url, {
@@ -3504,59 +3829,112 @@
           if (errMsg) { if (!silent) showToast(errMsg, 'err'); return; }
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
-          setGhAuth({ id: data.id, last: new Date().toLocaleString() });
-          render();
-          if (!silent) showToast('☁️ 私有云端同步成功', 'ok');
+          setGhAuth({
+            id: data.id || auth.id,
+            last: new Date().toLocaleString(),
+            remoteUpdated: data.updated_at || '',
+            dirty: '',
+          });
+          if (!silent || mergedRemoteChanges) {
+            render();
+          } else {
+            updateSyncButton();
+          }
+          if (!silent) {
+            showToast(mergedRemoteChanges ? '☁️ 已合并另一端更新并同步到云端' : '☁️ 私有云端同步成功', 'ok');
+          } else if (mergedRemoteChanges) {
+            showToast('☁️ 已自动合并最新云端变动', 'ok');
+          }
         } catch (e) {
           if (!silent) showToast('同步失败: ' + e.message, 'err');
+        } finally {
+          syncInFlight = false;
+          updateSyncButton();
+          if (pushQueued) {
+            pushQueued = false;
+            pushGist(true);
+          }
         }
       }
 
-      async function pullGist() {
+      async function pullGist(silent = false) {
         const auth = getGhAuth();
-        if (!auth.token) return showToast('请先填写 GitHub Token', 'err');
+        if (!auth.token) {
+          if (!silent) showToast('请先填写 GitHub Token', 'err');
+          return;
+        }
+        if (syncInFlight) return;
+        // If auto-pulling while local has unpushed edits, run pull-merge-push instead!
+        if (silent && auth.dirty === '1') {
+          return pushGist(true);
+        }
+        syncInFlight = true;
+        updateSyncButton();
         try {
-          const headers = {
-            Authorization: 'Bearer ' + auth.token,
-            Accept: 'application/vnd.github+json',
-          };
-          let targetUrl = auth.id ? ('https://api.github.com/gists/' + auth.id) : null;
-          let foundId = auth.id;
-          if (!targetUrl) {
-            const res = await fetch('https://api.github.com/gists?per_page=100', { headers });
-            const errMsg = ghError(res, true);
-            if (errMsg) return showToast(errMsg, 'err');
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const list = await res.json();
-            const f = list.find(g => g.files && g.files[GIST_FILENAME]);
-            if (!f) return showToast('未在你的账号中找到云端账本备份', 'err');
-            targetUrl = f.url;
-            foundId = f.id;
+          const rem = await fetchRemoteGist(auth);
+          if (!rem || rem.error) {
+            if (!silent) showToast((rem && rem.error) || '拉取失败', 'err');
+            return;
           }
-          const detRes = await fetch(targetUrl, { headers });
-          const errMsg = ghError(detRes, true);
-          if (errMsg) return showToast(errMsg, 'err');
-          if (!detRes.ok) throw new Error('HTTP ' + detRes.status);
-          const det = await detRes.json();
-          const fObj = det.files && det.files[GIST_FILENAME];
-          if (!fObj) return showToast('云端备份文件为空', 'err');
-          let content = fObj.content;
-          if (fObj.truncated && fObj.raw_url) {
-            const rawRes = await fetch(fObj.raw_url, { headers });
-            if (!rawRes.ok) throw new Error('拉取大文件失败 HTTP ' + rawRes.status);
-            content = await rawRes.text();
+          // Skip redundant work on silent checks when remote timestamp hasn't moved
+          if (silent && auth.id && rem.updatedAt && auth.remoteUpdated && rem.updatedAt === auth.remoteUpdated) {
+            return;
           }
-          const clean = sanitizeForCloud(JSON.parse(content));
-          state = normalizeState(clean);
-          saveState(false);
-          setGhAuth({ id: foundId || det.id, last: new Date().toLocaleString() });
-          ui.homeMonth = getLatestDataMonth();
-          ui.report.monthKey = ui.homeMonth;
-          ui.modal = null;
-          render();
-          showToast(`☁️ 已拉取 ${state.transactions.length} 条云端账本记录`, 'ok');
+          const clean = sanitizeForCloud(JSON.parse(rem.content));
+          const wasEmpty = isFreshDefaultState(state);
+          const prevStr = serializeSafe(state);
+          const nextState = silent ? mergeStates(state, clean, false) : normalizeState(clean);
+          const nextStr = serializeSafe(nextState);
+          const changed = nextStr !== prevStr;
+
+          if (changed || !silent) {
+            state = nextState;
+            saveState(false);
+          }
+          setGhAuth({
+            id: rem.id,
+            last: new Date().toLocaleString(),
+            remoteUpdated: rem.updatedAt,
+            dirty: '',
+          });
+          if (!silent || wasEmpty) {
+            ui.homeMonth = getLatestDataMonth();
+            ui.report.monthKey = ui.homeMonth;
+          }
+          if (!silent) {
+            ui.modal = null;
+            render();
+            showToast(`☁️ 已拉取 ${state.transactions.length} 条云端账本记录`, 'ok');
+          } else if (changed) {
+            // Re-render smoothly without interrupting an open modal (e.g. while typing an entry)
+            const savedModal = ui.modal;
+            render();
+            ui.modal = savedModal;
+            if (savedModal) renderModal();
+            showToast('☁️ 已自动同步最新账本', 'ok');
+          }
         } catch (e) {
-          showToast('拉取失败: ' + e.message, 'err');
+          if (!silent) showToast('拉取失败: ' + e.message, 'err');
+        } finally {
+          syncInFlight = false;
+          updateSyncButton();
+          if (pushQueued) {
+            pushQueued = false;
+            pushGist(true);
+          }
+        }
+      }
+
+      function autoSyncTick(force = false) {
+        const auth = getGhAuth();
+        if (!auth.token) return;
+        const now = Date.now();
+        if (!force && auth.dirty !== '1' && (now - lastAutoCheckMs) < 8000) return;
+        lastAutoCheckMs = now;
+        if (auth.dirty === '1') {
+          pushGist(true);
+        } else {
+          pullGist(true);
         }
       }
 
@@ -3579,18 +3957,23 @@
         toggleBaseCurrency() {
           const idx = CURRENCY_CODES.indexOf(state.baseCurrency);
           state.baseCurrency = CURRENCY_CODES[(idx + 1) % CURRENCY_CODES.length];
+          if (!state.meta) state.meta = {};
+          state.meta.settingsUpdatedAt = nowTs();
           saveState();
           render();
           showToast(`已切换主显示币种为 ${state.baseCurrency}`, 'ok');
         },
         setBaseCurrency(cur) {
           state.baseCurrency = normCurrency(cur);
+          if (!state.meta) state.meta = {};
+          state.meta.settingsUpdatedAt = nowTs();
           saveState();
           render();
         },
         // Home & Quick Entry
         shiftHomeMonth(delta) {
           ui.homeMonth = shiftMonth(ui.homeMonth, delta);
+          ui.filter.reportDrill = null;
           ui.showAllMonthTx = false;
           render();
         },
@@ -3699,6 +4082,7 @@
               toAmount: toAmt,
               fxRate: isCross ? round2((toAmt / amt) * 10000) / 10000 : undefined,
               note: (e.note || '').trim(),
+              updatedAt: nowTs(),
             });
           } else {
             const acc = getAccountById(e.accountId);
@@ -3713,6 +4097,7 @@
               currency: acc.currency,
               amount: amt,
               note: (e.note || '').trim(),
+              updatedAt: nowTs(),
             });
           }
 
@@ -3729,6 +4114,7 @@
         // Filters
         setFilter(field, val) {
           ui.filter[field] = val;
+          if (field === 'type') ui.filter.reportDrill = null;
           ui.showAllMonthTx = false;
           render();
           if (field === 'q') {
@@ -3737,8 +4123,37 @@
           }
         },
         resetFilters() {
-          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all' };
+          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null };
           render();
+        },
+        jumpToReportSubcat(type, cat1, cat2) {
+          const r = ui.report;
+          const pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
+          ui.tab = 'home';
+          if (r.granularity === 'month') ui.homeMonth = pKey;
+          ui.filter = {
+            q: '',
+            type,
+            accountId: 'all',
+            currency: r.currency === 'ALL' ? 'all' : r.currency,
+            reportDrill: {
+              granularity: r.granularity,
+              periodKey: pKey,
+              type,
+              cat1,
+              cat2,
+              currency: r.currency,
+            },
+          };
+          ui.showAllMonthTx = false;
+          render();
+          window.scrollTo(0, 0);
+        },
+        returnToReport() {
+          ui.filter.reportDrill = null;
+          ui.tab = 'reports';
+          render();
+          window.scrollTo(0, 0);
         },
         showAllTx() {
           ui.showAllMonthTx = true;
@@ -3789,6 +4204,7 @@
               tx.cat2 = $('etx-cat2') ? $('etx-cat2').value : '';
             }
           }
+          tx.updatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -3796,6 +4212,8 @@
         },
         deleteTx(id) {
           state.transactions = state.transactions.filter(x => x.id !== id);
+          if (!state.deletedIds) state.deletedIds = {};
+          state.deletedIds[id] = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -3809,6 +4227,8 @@
         },
         toggleIncludeProperty() {
           state.includePropertyInTotals = state.includePropertyInTotals === false;
+          if (!state.meta) state.meta = {};
+          state.meta.settingsUpdatedAt = nowTs();
           saveState();
           render();
           showToast(state.includePropertyInTotals ? '总资产已包含房产净值' : '已切换为纯流动金融资产视图');
@@ -3859,11 +4279,13 @@
             acc.investMode = investMode;
             if (!Array.isArray(acc.holdings)) acc.holdings = [];
             acc.archived = !!($('acc-arch') && $('acc-arch').checked);
+            acc.updatedAt = nowTs();
             if (prevCur !== cur) {
+              const tsCur = nowTs();
               state.transactions.forEach(t => {
-                if (t.accountId === acc.id) t.currency = cur;
-                if (t.fromAccountId === acc.id) t.currency = cur;
-                if (t.toAccountId === acc.id) t.toCurrency = cur;
+                if (t.accountId === acc.id) { t.currency = cur; t.updatedAt = tsCur; }
+                if (t.fromAccountId === acc.id) { t.currency = cur; t.updatedAt = tsCur; }
+                if (t.toAccountId === acc.id) { t.toCurrency = cur; t.updatedAt = tsCur; }
               });
             }
             if (investMode === 'property') {
@@ -3885,6 +4307,7 @@
                   currency: acc.currency,
                   amount: delta,
                   note: '余额调整',
+                  updatedAt: nowTs(),
                 });
                 adjustMsg = `，已平账 ${fmtMoney(delta, acc.currency, { plus: true })}`;
               }
@@ -3902,6 +4325,7 @@
               paidInterestInit: investMode === 'property' ? propIntr : 0,
               holdings: [],
               archived: false, order: state.accounts.length,
+              updatedAt: nowTs(),
             };
             state.accounts.push(newAcc);
             if (investMode !== 'property') {
@@ -3916,6 +4340,7 @@
                   currency: cur,
                   amount: initBal,
                   note: '开户初始余额',
+                  updatedAt: nowTs(),
                 });
               }
             }
@@ -3946,6 +4371,7 @@
           acc.paidPrincipalInit = prin;
           acc.paidInterestInit = intr;
           acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
+          acc.updatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -3976,6 +4402,7 @@
                 currency: acc.currency,
                 amount: prin,
                 note: note || '账外账户(如公积金)还房贷本金',
+                updatedAt: nowTs(),
               });
             }
           } else {
@@ -3994,6 +4421,7 @@
                 toCurrency: acc.currency,
                 toAmount: prin,
                 note: note || `还房贷本金 → ${acc.name}`,
+                updatedAt: nowTs(),
               });
             }
             if (intr > 0) {
@@ -4007,6 +4435,7 @@
                 currency: fromAcc.currency,
                 amount: intr,
                 note: note || `${acc.name} 房贷利息`,
+                updatedAt: nowTs(),
               });
             }
           }
@@ -4062,9 +4491,11 @@
                 currency: acc.currency,
                 amount: -buyAmt,
                 note: `建仓买入 ${sym} ${shares}股 @ ${avgCost}`,
+                updatedAt: nowTs(),
               });
             }
           }
+          acc.updatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4139,7 +4570,9 @@
               currency: acc.currency,
               amount: -totalCost,
               note: `加仓 ${h.symbol} +${sh}股 @ ${pr}${fee > 0 ? ` (费${fee})` : ''}`,
+              updatedAt: nowTs(),
             });
+            acc.updatedAt = nowTs();
             ui.modal = null;
             saveState();
             render();
@@ -4166,6 +4599,7 @@
                   currency: acc.currency,
                   amount: costSold,
                   note: `减仓 ${h.symbol} -${sh}股 回收本金`,
+                  updatedAt: nowTs(),
                 });
               }
               state.transactions.unshift({
@@ -4178,6 +4612,7 @@
                 currency: acc.currency,
                 amount: realizedPL,
                 note: `减仓 ${h.symbol} -${sh}股 @ ${pr} 实现收益`,
+                updatedAt: nowTs(),
               });
             } else {
               state.transactions.unshift({
@@ -4189,8 +4624,10 @@
                 currency: acc.currency,
                 amount: proceeds,
                 note: `减仓 ${h.symbol} -${sh}股 @ ${pr}${realizedPL < 0 ? ` (盈亏 ${realizedPL})` : ''}`,
+                updatedAt: nowTs(),
               });
             }
+            acc.updatedAt = nowTs();
             ui.modal = null;
             saveState();
             render();
@@ -4201,6 +4638,7 @@
           const acc = getAccountById(accId);
           if (!acc || !Array.isArray(acc.holdings)) return;
           acc.holdings = acc.holdings.filter(x => x.id !== holdingId);
+          acc.updatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4243,6 +4681,7 @@
                 currency: acc.currency,
                 amount: delta,
                 note: note || `${acc.name} ${subCat}`,
+                updatedAt: nowTs(),
               });
               msg = `已记入 ${subCat} ${fmtMoney(delta, acc.currency, { plus: true })}，现现金 ${fmtMoney(target, acc.currency)}`;
             } else {
@@ -4255,6 +4694,7 @@
                 currency: acc.currency,
                 amount: delta,
                 note: note || '更新券商可用现金',
+                updatedAt: nowTs(),
               });
             }
           }
@@ -4275,6 +4715,7 @@
           const book = computeAccountBalances()[acc.id] || 0;
           acc.valuationDelta = round2(mv - book);
           acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
+          acc.updatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4323,6 +4764,8 @@
             } catch (e) {}
           }));
           if (okCount > 0) {
+            const tsQuote = nowTs();
+            targets.forEach(({ acc }) => { acc.updatedAt = tsQuote; });
             saveState();
             render();
             showToast(`✅ 已更新 ${okCount}/${targets.length} 只股票最新报价`, 'ok');
@@ -4335,6 +4778,8 @@
           if (used) return showToast('该账户已有历史流水，请勾选「归档」代替删除', 'err');
           if (state.accounts.length <= 1) return showToast('至少保留一个账户', 'err');
           state.accounts = state.accounts.filter(a => a.id !== id);
+          if (!state.deletedIds) state.deletedIds = {};
+          state.deletedIds[id] = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4365,6 +4810,7 @@
             currency: acc.currency,
             amount: delta,
             note: ($('adj-note').value || '').trim() || '余额变更',
+            updatedAt: nowTs(),
           });
           ui.modal = null;
           saveState();
@@ -4373,7 +4819,7 @@
         },
         jumpToAccountTx(id) {
           ui.tab = 'home';
-          ui.filter = { q: '', type: 'all', accountId: id, currency: 'all' };
+          ui.filter = { q: '', type: 'all', accountId: id, currency: 'all', reportDrill: null };
           ui.showAllMonthTx = false;
           render();
           window.scrollTo(0, 0);
@@ -4390,6 +4836,8 @@
             updatedAt: dateOnly(nowDateTimeStr()),
             source: 'manual',
           };
+          if (!state.meta) state.meta = {};
+          state.meta.fxUpdatedAt = nowTs();
           saveState();
           render();
           showToast(`汇率已更新：¥${state.fx.audToCny} / US$${state.fx.audToUsd}`, 'ok');
@@ -4409,6 +4857,8 @@
               updatedAt: dateOnly(nowDateTimeStr()),
               source: 'live',
             };
+            if (!state.meta) state.meta = {};
+            state.meta.fxUpdatedAt = nowTs();
             saveState();
             render();
             showToast(`✅ 实时汇率：¥${state.fx.audToCny} / US$${state.fx.audToUsd}`, 'ok');
@@ -4486,7 +4936,8 @@
             cat.children = subs;
             cat.childIcons = buildChildIconsMap(subs, cat.childIcons);
             if (oldName !== name) {
-              state.transactions.forEach(t => { if (t.type === catType && t.cat1 === oldName) t.cat1 = name; });
+              const tsCat = nowTs();
+              state.transactions.forEach(t => { if (t.type === catType && t.cat1 === oldName) { t.cat1 = name; t.updatedAt = tsCat; } });
             }
           } else {
             if (list.some(c => c.name === name)) return showToast('已存在同名分类', 'err');
@@ -4498,6 +4949,8 @@
               childIcons: buildChildIconsMap(subs),
             });
           }
+          if (!state.meta) state.meta = {};
+          state.meta.categoriesUpdatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4507,6 +4960,8 @@
           const list = state.categories[catType];
           if (list.length <= 1) return showToast('至少保留一个分类', 'err');
           state.categories[catType] = list.filter(c => c.id !== id);
+          if (!state.meta) state.meta = {};
+          state.meta.categoriesUpdatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4518,6 +4973,8 @@
           if (target < 0 || target >= list.length) return;
           const [item] = list.splice(idx, 1);
           list.splice(target, 0, item);
+          if (!state.meta) state.meta = {};
+          state.meta.categoriesUpdatedAt = nowTs();
           saveState();
           render();
         },
@@ -4548,14 +5005,17 @@
             else cat.children.push(clean);
             if (origName !== clean) {
               delete cat.childIcons[origName];
+              const tsSub = nowTs();
               state.transactions.forEach(t => {
-                if (t.type === catType && t.cat1 === cat.name && t.cat2 === origName) t.cat2 = clean;
+                if (t.type === catType && t.cat1 === cat.name && t.cat2 === origName) { t.cat2 = clean; t.updatedAt = tsSub; }
               });
             }
           } else {
             if (!cat.children.includes(clean)) cat.children.push(clean);
           }
           cat.childIcons[clean] = icon;
+          if (!state.meta) state.meta = {};
+          state.meta.categoriesUpdatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4566,6 +5026,8 @@
           if (!cat) return;
           cat.children = cat.children.filter(s => s !== subName);
           if (cat.childIcons) delete cat.childIcons[subName];
+          if (!state.meta) state.meta = {};
+          state.meta.categoriesUpdatedAt = nowTs();
           ui.modal = null;
           saveState();
           render();
@@ -4584,7 +5046,7 @@
           pullGist();
         },
         clearGistId() {
-          setGhAuth({ id: '' });
+          setGhAuth({ id: '', remoteUpdated: '' });
           renderModal();
           showToast('已清除 Gist ID');
         },
@@ -4610,6 +5072,9 @@
             state.accounts = p.accounts;
             state.categories = p.categories;
             state.transactions = p.transactions;
+            state.deletedIds = {};
+            if (!state.meta) state.meta = {};
+            state.meta.replacedAt = nowTs();
           } else {
             // Merge accounts by name
             const nameToId = {};
@@ -4667,6 +5132,7 @@
             const text = await file.text();
             const parsed = sanitizeForCloud(JSON.parse(text));
             state = normalizeState(parsed);
+            state.meta.replacedAt = nowTs();
             ui.homeMonth = getLatestDataMonth();
             ui.report.monthKey = ui.homeMonth;
             ui.tab = 'home';
@@ -4724,9 +5190,22 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
-      // Boot
+      // Boot + Automatic Two-Device Sync Lifecycle
       loadState();
       render();
+      if (getGhAuth().token) {
+        setTimeout(() => autoSyncTick(true), 250);
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') autoSyncTick(false);
+      });
+      window.addEventListener('online', () => autoSyncTick(true));
+      const _autoPollTimer = setInterval(() => {
+        if (getGhAuth().token && document.visibilityState === 'visible') {
+          autoSyncTick(false);
+        }
+      }, 45000);
+      window.addEventListener('beforeunload', () => clearInterval(_autoPollTimer));
     })();
   </script>
 </body>

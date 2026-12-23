@@ -656,3 +656,191 @@ test('16. Property investment: equity, mortgage principal (non-expense), pre-led
     app.close();
   }
 });
+
+test('17. Report subcategory drilldown jumps to matching period transactions (month, quarter, year)', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const acc = T.state.accounts[0];
+    T.state.transactions = [
+      { id: 'sal_jan1', type: 'income', date: '2026-01-05 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 3000, note: 'jan_pay_1' },
+      { id: 'sal_jan2', type: 'income', date: '2026-01-12 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 3000, note: 'jan_pay_2' },
+      { id: 'sal_jan3', type: 'income', date: '2026-01-19 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 3000, note: 'jan_pay_3' },
+      { id: 'sal_jan4', type: 'income', date: '2026-01-26 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 3000, note: 'jan_pay_4' },
+      { id: 'bon_jan1', type: 'income', date: '2026-01-28 09:00:00', cat1: '职业收入', cat2: '奖金收入', accountId: acc.id, currency: 'AUD', amount: 1500, note: 'jan_bonus' },
+      { id: 'sal_feb1', type: 'income', date: '2026-02-05 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 3100, note: 'feb_pay_1' },
+      { id: 'sal_2025', type: 'income', date: '2025-12-20 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc.id, currency: 'AUD', amount: 2900, note: 'y2025_pay' },
+    ];
+
+    // Monthly report for 2026-01 -> click 工资收入 -> shows only the 4 Jan salary entries
+    APP.setTab('reports');
+    T.ui.report.granularity = 'month';
+    T.ui.report.monthKey = '2026-01';
+    T.ui.report.mode = 'income';
+    T.ui.report.selectedCat = '职业收入';
+    T.render();
+    assert.ok(document.getElementById('app').innerHTML.includes('jumpToReportSubcat'));
+
+    APP.jumpToReportSubcat('income', '职业收入', '工资收入');
+    assert.equal(T.ui.tab, 'home');
+    let html = document.getElementById('app').textContent;
+    assert.ok(html.includes('2026年1月'));
+    assert.ok(html.includes('共 4 笔'));
+    assert.ok(html.includes('jan_pay_1') && html.includes('jan_pay_4'));
+    assert.ok(!html.includes('jan_bonus'), 'Should exclude different subcategory');
+    assert.ok(!html.includes('feb_pay_1'), 'Should exclude other months');
+    assert.ok(!html.includes('y2025_pay'), 'Should exclude previous year');
+
+    // Return to report -> switch to yearly 2026 -> drill into 工资收入 -> shows all 5 entries in 2026
+    APP.returnToReport();
+    assert.equal(T.ui.tab, 'reports');
+    T.ui.report.granularity = 'year';
+    T.ui.report.yearKey = '2026';
+    APP.jumpToReportSubcat('income', '职业收入', '工资收入');
+    html = document.getElementById('app').textContent;
+    assert.ok(html.includes('2026年'));
+    assert.ok(html.includes('共 5 笔'));
+    assert.ok(html.includes('jan_pay_1') && html.includes('feb_pay_1'));
+    assert.ok(!html.includes('y2025_pay'), 'Should exclude 2025 entry in 2026 yearly drilldown');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('18. Account detail view displays accurate post-transaction running balance on every row', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const audAcc = T.state.accounts.find(a => a.currency === 'AUD');
+    const cnyAcc = T.state.accounts.find(a => a.currency === 'CNY');
+    T.state.transactions = [
+      // Stored newest-first (as unshift does), including two entries with identical timestamp
+      { id: 't5', type: 'expense',  date: '2026-03-03 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: audAcc.id, currency: 'AUD', amount: 30, note: 'same_sec_second' },
+      { id: 't4', type: 'income',   date: '2026-03-03 10:00:00', cat1: '职业收入', cat2: '工资收入', accountId: audAcc.id, currency: 'AUD', amount: 200, note: 'same_sec_first' },
+      { id: 't3', type: 'transfer', date: '2026-03-02 10:00:00', fromAccountId: cnyAcc.id, toAccountId: audAcc.id, currency: 'CNY', amount: 469, toCurrency: 'AUD', toAmount: 100, note: 'fx_in' },
+      { id: 't2', type: 'expense',  date: '2026-03-01 12:00:00', cat1: '食品酒水', cat2: '早午晚餐', accountId: audAcc.id, currency: 'AUD', amount: 50, note: 'lunch' },
+      { id: 't1', type: 'adjust',   date: '2026-03-01 00:00:00', accountId: audAcc.id, currency: 'AUD', amount: 1000, note: 'opening' },
+    ];
+
+    const running = T.computeAccountRunningBalances(audAcc.id);
+    assert.equal(running.t1, 1000);
+    assert.equal(running.t2, 950);
+    assert.equal(running.t3, 1050);
+    assert.equal(running.t4, 1250);
+    assert.equal(running.t5, 1220);
+    assert.equal(running.t5, T.computeAccountBalances()[audAcc.id]);
+
+    APP.jumpToAccountTx(audAcc.id);
+    const html = document.getElementById('app').textContent;
+    assert.ok(html.includes('余额 A$1,220.00'));
+    assert.ok(html.includes('余额 A$1,250.00'));
+    assert.ok(html.includes('余额 A$1,050.00'));
+    assert.ok(html.includes('余额 A$950.00'));
+    assert.ok(html.includes('余额 A$1,000.00'));
+    assert.ok(html.includes('+A$100.00'), 'Incoming cross-currency transfer shows credited AUD amount');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('19. Automatic two-person cloud sync merges concurrent edits & tombstones without overwriting', async () => {
+  let gistRev = 1;
+  const fakeCloud = {
+    id: 'gist_shared_99',
+    updated_at: '2026-12-23T01:00:00Z',
+    content: '',
+  };
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'PATCH' && url.includes(fakeCloud.id)) {
+      const body = JSON.parse(init.body);
+      fakeCloud.content = body.files['simple_ledger_sync_data.json'].content;
+      gistRev++;
+      fakeCloud.updated_at = `2026-12-23T01:0${gistRev}:00Z`;
+      return { ok: true, status: 200, async json() { return { id: fakeCloud.id, updated_at: fakeCloud.updated_at }; } };
+    }
+    if (method === 'GET' && url.includes('/gists?')) {
+      return { ok: true, status: 200, async json() { return [{ id: fakeCloud.id, url: 'https://api.github.com/gists/' + fakeCloud.id, files: { 'simple_ledger_sync_data.json': {} } }]; } };
+    }
+    if (method === 'GET' && url.includes(fakeCloud.id)) {
+      return {
+        ok: true, status: 200,
+        async json() {
+          return {
+            id: fakeCloud.id,
+            updated_at: fakeCloud.updated_at,
+            files: { 'simple_ledger_sync_data.json': { content: fakeCloud.content } },
+          };
+        },
+      };
+    }
+    throw new Error('Unexpected fetch: ' + method + ' ' + url);
+  };
+
+  // Seed shared cloud Gist with initial base state (tx_base + tx_old)
+  const appA = await loadApp({ fetch: mockFetch });
+  const appB = await loadApp({ fetch: mockFetch });
+  const appC = await loadApp({ fetch: mockFetch });
+  try {
+    const accId = appA.T.state.accounts[0].id;
+    const baseState = appA.T.normalizeState({
+      ...appA.T.state,
+      meta: { updatedAt: 1000 },
+      transactions: [
+        { id: 'tx_base', type: 'expense', date: '2026-12-20 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accId, currency: 'AUD', amount: 40, note: 'orig_note', updatedAt: 1000 },
+        { id: 'tx_old',  type: 'expense', date: '2026-12-19 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accId, currency: 'AUD', amount: 15, note: 'to_be_deleted', updatedAt: 1000 },
+      ],
+    });
+    fakeCloud.content = appA.T.serializeSafe(baseState);
+
+    // Both A and B sync the same starting snapshot
+    appA.T.setGhAuth({ token: 'ghp_sharedtoken12345678901234567890', id: fakeCloud.id });
+    appB.T.setGhAuth({ token: 'ghp_sharedtoken12345678901234567890', id: fakeCloud.id });
+    await appA.T.pullGist(false);
+    await appB.T.pullGist(false);
+
+    // Person A adds tx_a and updates tx_base -> pushes to cloud
+    const tsA = Date.now() + 100;
+    appA.T.state.transactions.unshift({
+      id: 'tx_a', type: 'expense', date: '2026-12-23 11:00:00', cat1: '食品酒水', cat2: '早午晚餐', accountId: accId, currency: 'AUD', amount: 22, note: 'from_person_A', updatedAt: tsA,
+    });
+    const baseOnA = appA.T.state.transactions.find(t => t.id === 'tx_base');
+    baseOnA.amount = 45;
+    baseOnA.note = 'edited_by_A';
+    baseOnA.updatedAt = tsA;
+    appA.T.state.meta.updatedAt = tsA;
+    await appA.T.pushGist(true);
+
+    // Person B (WITHOUT pulling A's edits first!) adds tx_b and deletes tx_old -> pushes
+    const tsB = Date.now() + 200;
+    appB.T.state.transactions.unshift({
+      id: 'tx_b', type: 'income', date: '2026-12-23 12:00:00', cat1: '职业收入', cat2: '工资收入', accountId: accId, currency: 'AUD', amount: 500, note: 'from_person_B', updatedAt: tsB,
+    });
+    appB.APP.deleteTx('tx_old'); // records tombstone!
+    await appB.T.pushGist(true);
+
+    // Person B's local state AND cloud must now have tx_a, tx_b, edited tx_base, and NOT tx_old!
+    const idsOnB = Array.from(appB.T.state.transactions.map(t => t.id)).sort();
+    assert.deepEqual(idsOnB, ['tx_a', 'tx_b', 'tx_base']);
+    assert.equal(appB.T.state.transactions.find(t => t.id === 'tx_base').amount, 45);
+    assert.equal(appB.T.state.transactions.find(t => t.id === 'tx_base').note, 'edited_by_A');
+
+    // Person A re-opens / auto-pulls -> immediately receives tx_b and sees tx_old deleted!
+    await appA.T.pullGist(true);
+    const idsOnA = Array.from(appA.T.state.transactions.map(t => t.id)).sort();
+    assert.deepEqual(idsOnA, ['tx_a', 'tx_b', 'tx_base']);
+
+    // Fresh Device C with only Token (empty default ledger) auto-pulls -> adopts cloud without duplicating default accounts
+    appC.T.setGhAuth({ token: 'ghp_sharedtoken12345678901234567890' });
+    await appC.T.pullGist(true);
+    assert.equal(appC.T.getGhAuth().id, fakeCloud.id);
+    assert.deepEqual(Array.from(appC.T.state.transactions.map(t => t.id)).sort(), ['tx_a', 'tx_b', 'tx_base']);
+    assert.equal(appC.T.state.accounts.length, appA.T.state.accounts.length);
+  } finally {
+    appA.close();
+    appB.close();
+    appC.close();
+  }
+});
