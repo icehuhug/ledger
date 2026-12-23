@@ -488,7 +488,7 @@
       // =====================================================================
       // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
       // =====================================================================
-      const APP_VERSION        = '2026.12.23-r3';
+      const APP_VERSION        = '2026.12.23-r4';
       const STORAGE_KEY        = 'simple_ledger_pwa_v1';
       const TOKEN_KEY          = 'simple_ledger_gh_token';
       const GIST_KEY           = 'simple_ledger_gh_gist_id';
@@ -3139,7 +3139,7 @@
 
           <div class="row-between xs" style="padding:4px 6px 14px">
             <span>简账版本：${APP_VERSION}</span>
-            <button type="button" class="btn xs ghost" onclick="location.replace(location.pathname + '?v=' + Date.now())">🔄 强制刷新最新版本</button>
+            <button type="button" class="btn xs ghost" onclick="APP.forceRefreshApp()">🔄 强制刷新最新版本</button>
           </div>
         `;
       }
@@ -5514,6 +5514,23 @@
           render();
           showToast('已重置本地账本', 'ok');
         },
+        async forceRefreshApp() {
+          showToast('正在刷新至最新版本...');
+          try {
+            if ('serviceWorker' in navigator) {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map(r => r.update().catch(() => {})));
+            }
+            if (typeof caches !== 'undefined') {
+              const keys = await caches.keys();
+              await Promise.all(keys.map(k => caches.delete(k)));
+            }
+            // Refresh Safari's HTTP disk cache for the exact pinned Home Screen URL
+            await fetch(location.pathname, { cache: 'reload' }).catch(() => {});
+            await fetch('./index.html', { cache: 'reload' }).catch(() => {});
+          } catch (e) {}
+          location.replace(location.pathname);
+        },
       };
 
       function downloadBlob(blob, filename) {
@@ -5527,11 +5544,40 @@
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
-      // Boot + Automatic Two-Device Sync Lifecycle
+      // Boot + Automatic Two-Device Sync + iOS PWA Self-Updating Shell
       loadState();
       render();
       if (getGhAuth().token) {
         setTimeout(() => autoSyncTick(true), 250);
+      }
+      if (location.protocol === 'https:' && location.hostname !== 'ledger.test') {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+        }
+        // If opened with a ?v= cache-buster or running an outdated cached copy, refresh the exact base path cache too
+        (async () => {
+          try {
+            if (location.search) {
+              fetch(location.pathname, { cache: 'reload' }).catch(() => {});
+            }
+            const res = await fetch('./index.html?_cb=' + Date.now(), { cache: 'no-store' });
+            if (!res.ok) return;
+            const text = await res.text();
+            const m = text.match(/const APP_VERSION\s*=\s*'([^']+)'/);
+            if (m && m[1] && m[1] !== APP_VERSION && sessionStorage.getItem('ledger_reloaded_ver') !== m[1]) {
+              sessionStorage.setItem('ledger_reloaded_ver', m[1]);
+              await fetch(location.pathname, { cache: 'reload' }).catch(() => {});
+              if (typeof caches !== 'undefined') {
+                const cache = await caches.open('simple-ledger-shell-v1');
+                await cache.put('./index.html', new Response(text, {
+                  status: 200, statusText: 'OK',
+                  headers: { 'Content-Type': 'text/html; charset=utf-8' },
+                })).catch(() => {});
+              }
+              location.replace(location.pathname);
+            }
+          } catch (e) {}
+        })();
       }
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') autoSyncTick(false);
