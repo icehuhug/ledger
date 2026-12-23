@@ -1786,6 +1786,8 @@
           accountId: 'all',
           currency: 'all',
           reportDrill: null,      // { granularity, periodKey, type, cat1, cat2, currency }
+          detailMode: false,      // true when jumped from Reports / Accounts / Investments
+          returnTab: '',          // 'reports' | 'accounts' | 'investments'
         },
         showAllMonthTx: false,
         report: {
@@ -2040,6 +2042,11 @@
         const runningMap = selectedAcc ? computeAccountRunningBalances(selectedAcc.id) : null;
         const drillCur = drill ? (drill.currency === 'ALL' ? base : drill.currency) : base;
         const drillSum = drill ? summarizeTransactions(filtered, drillCur, fx) : null;
+        const isDetailMode = Boolean(f.detailMode || drill);
+        const returnLabel = f.returnTab === 'reports' || drill
+          ? '返回报表'
+          : (f.returnTab === 'investments' ? '返回投资' : '返回账户');
+        const selectedAccCurBal = selectedAcc ? (computeAccountBalances()[selectedAcc.id] || 0) : 0;
 
         const limit = ui.showAllMonthTx ? filtered.length : 80;
         const visibleTxs = filtered.slice(0, limit);
@@ -2054,97 +2061,126 @@
         const dayKeys = Object.keys(byDay).sort((a, b) => b.localeCompare(a));
 
         return `
-          <!-- Monthly Summary Hero -->
-          <div class="card hero">
-            <div class="row-between">
-              <div class="stepper">
-                <button type="button" onclick="APP.shiftHomeMonth(-1)" aria-label="上月">‹</button>
-                <span class="stepper-lbl">${esc(formatPeriodLabel('month', ui.homeMonth))}</span>
-                <button type="button" onclick="APP.shiftHomeMonth(1)" aria-label="下月">›</button>
+          ${!isDetailMode ? `
+            <!-- Monthly Summary Hero -->
+            <div class="card hero">
+              <div class="row-between">
+                <div class="stepper">
+                  <button type="button" onclick="APP.shiftHomeMonth(-1)" aria-label="上月">‹</button>
+                  <span class="stepper-lbl">${esc(formatPeriodLabel('month', ui.homeMonth))}</span>
+                  <button type="button" onclick="APP.shiftHomeMonth(1)" aria-label="下月">›</button>
+                </div>
+                <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
+                  主币种: ${base} ⇄
+                </button>
               </div>
-              <button type="button" class="pill hero-pill" style="cursor:pointer" onclick="APP.toggleBaseCurrency()">
-                主币种: ${base} ⇄
+              <div class="mt10">
+                <div class="row-between">
+                  <div class="muted-hero">本月支出 (${base} 折算)</div>
+                  <div class="muted-hero mono">共 ${mSum.expCount + mSum.incCount} 笔</div>
+                </div>
+                <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
+                ${expBreakParts.length > 1 ? `
+                  <div class="muted-hero mt4 mono">原币明细：${esc(expBreakParts.join(' · '))}</div>
+                ` : ''}
+              </div>
+              <div class="hero-grid">
+                <div>
+                  <div class="hero-stat-lbl">本月收入</div>
+                  <div class="hero-stat-val mono">${esc(fmtMoney(mSum.income, base))}</div>
+                </div>
+                <div>
+                  <div class="hero-stat-lbl">本月结余</div>
+                  <div class="hero-stat-val mono">${esc(fmtMoney(mSum.net, base, { plus: true }))}</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Primary Quick Entry Trigger Button -->
+            <div class="mb10">
+              <button type="button" id="open-entry-btn" class="btn full" style="padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,0.22)" onclick="APP.openEntryModal()">
+                ＋ 记一笔
               </button>
             </div>
-            <div class="mt10">
-              <div class="row-between">
-                <div class="muted-hero">本月支出 (${base} 折算)</div>
-                <div class="muted-hero mono">共 ${mSum.expCount + mSum.incCount} 笔</div>
-              </div>
-              <div class="hero-big mono">${esc(fmtMoney(mSum.expense, base))}</div>
-              ${expBreakParts.length > 1 ? `
-                <div class="muted-hero mt4 mono">原币明细：${esc(expBreakParts.join(' · '))}</div>
-              ` : ''}
-            </div>
-            <div class="hero-grid">
-              <div>
-                <div class="hero-stat-lbl">本月收入</div>
-                <div class="hero-stat-val mono">${esc(fmtMoney(mSum.income, base))}</div>
-              </div>
-              <div>
-                <div class="hero-stat-lbl">本月结余</div>
-                <div class="hero-stat-val mono">${esc(fmtMoney(mSum.net, base, { plus: true }))}</div>
-              </div>
-            </div>
-          </div>
 
-          <!-- Primary Quick Entry Trigger Button -->
-          <div class="mb10">
-            <button type="button" id="open-entry-btn" class="btn full" style="padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,0.22)" onclick="APP.openEntryModal()">
-              ＋ 记一笔
-            </button>
-          </div>
-
-          <!-- Search & Filter Bar -->
-          <div class="card soft" style="padding:10px 12px">
-            <div class="row mb6">
-              <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 搜索全部历史备注、分类、账户..."
-                value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
-              ${(f.q || f.type !== 'all' || f.accountId !== 'all' || f.currency !== 'all' || drill) ? `
-                <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">清空</button>
-              ` : ''}
-            </div>
-            <div class="grid3">
-              <select class="sel sm" onchange="APP.setFilter('type', this.value)">
-                <option value="all" ${f.type === 'all' ? 'selected' : ''}>全部类型</option>
-                <option value="expense" ${f.type === 'expense' ? 'selected' : ''}>仅支出</option>
-                <option value="income" ${f.type === 'income' ? 'selected' : ''}>仅收入</option>
-                <option value="transfer" ${f.type === 'transfer' ? 'selected' : ''}>仅转账</option>
-                <option value="adjust" ${f.type === 'adjust' ? 'selected' : ''}>余额变更</option>
-              </select>
-              <select class="sel sm" onchange="APP.setFilter('accountId', this.value)">
-                <option value="all" ${f.accountId === 'all' ? 'selected' : ''}>全部账户</option>
-                ${state.accounts.map(a => `<option value="${esc(a.id)}" ${f.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
-              </select>
-              <select class="sel sm" onchange="APP.setFilter('currency', this.value)">
-                <option value="all" ${f.currency === 'all' ? 'selected' : ''}>全部币种</option>
-                <option value="AUD" ${f.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
-                <option value="CNY" ${f.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
-                <option value="USD" ${f.currency === 'USD' ? 'selected' : ''}>仅 USD</option>
-              </select>
-            </div>
-          </div>
-
-          ${drill ? `
-            <div class="card green" style="padding:10px 12px;margin-bottom:10px">
-              <div class="row-between">
-                <div style="min-width:0">
-                  <div class="b" style="font-size:13px;color:var(--green-tx)">
-                    📊 ${esc(formatPeriodLabel(drill.granularity, drill.periodKey))} · ${esc(getSubCatIcon(drill.type, drill.cat1, drill.cat2))} ${esc(drill.cat2)}（共 ${filtered.length} 笔）
-                  </div>
-                  <div class="xs mono mt4" style="color:var(--green-tx)">
-                    ${esc(drill.cat1)} / ${esc(drill.cat2)} · 合计 ${esc(fmtMoney(drill.type === 'income' ? drillSum.income : drillSum.expense, drillCur))}
-                  </div>
-                </div>
-                <div class="row" style="gap:5px;flex-shrink:0">
-                  <button type="button" class="btn xs soft" onclick="APP.returnToReport()">返回报表</button>
+            <!-- Search & Filter Bar -->
+            <div class="card soft" style="padding:10px 12px">
+              <div class="row mb6">
+                <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 搜索全部历史备注、分类、账户..."
+                  value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
+                ${(f.q || f.type !== 'all' || f.accountId !== 'all' || f.currency !== 'all') ? `
                   <button type="button" class="btn xs ghost" onclick="APP.resetFilters()">清空</button>
-                </div>
+                ` : ''}
+              </div>
+              <div class="grid3">
+                <select class="sel sm" onchange="APP.setFilter('type', this.value)">
+                  <option value="all" ${f.type === 'all' ? 'selected' : ''}>全部类型</option>
+                  <option value="expense" ${f.type === 'expense' ? 'selected' : ''}>仅支出</option>
+                  <option value="income" ${f.type === 'income' ? 'selected' : ''}>仅收入</option>
+                  <option value="transfer" ${f.type === 'transfer' ? 'selected' : ''}>仅转账</option>
+                  <option value="adjust" ${f.type === 'adjust' ? 'selected' : ''}>余额变更</option>
+                </select>
+                <select class="sel sm" onchange="APP.setFilter('accountId', this.value)">
+                  <option value="all" ${f.accountId === 'all' ? 'selected' : ''}>全部账户</option>
+                  ${state.accounts.map(a => `<option value="${esc(a.id)}" ${f.accountId === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}
+                </select>
+                <select class="sel sm" onchange="APP.setFilter('currency', this.value)">
+                  <option value="all" ${f.currency === 'all' ? 'selected' : ''}>全部币种</option>
+                  <option value="AUD" ${f.currency === 'AUD' ? 'selected' : ''}>仅 AUD</option>
+                  <option value="CNY" ${f.currency === 'CNY' ? 'selected' : ''}>仅 CNY</option>
+                  <option value="USD" ${f.currency === 'USD' ? 'selected' : ''}>仅 USD</option>
+                </select>
               </div>
             </div>
-          ` : ''}
+          ` : `
+            <!-- Focused Detail View Header (Jumped from Reports / Accounts / Investments) -->
+            ${drill ? `
+              <div class="card green" style="padding:12px 14px;margin-bottom:10px">
+                <div class="row-between">
+                  <div style="min-width:0">
+                    <div class="b" style="font-size:14.5px;color:var(--green-tx)">
+                      📊 ${esc(formatPeriodLabel(drill.granularity, drill.periodKey))} · ${esc(getSubCatIcon(drill.type, drill.cat1, drill.cat2))} ${esc(drill.cat2)}
+                    </div>
+                    <div class="xs mt4" style="color:var(--green-tx)">
+                      ${esc(drill.cat1)} / ${esc(drill.cat2)} · 共 ${filtered.length} 笔
+                    </div>
+                  </div>
+                  <button type="button" class="btn xs soft" onclick="APP.exitDetailMode()">← ${returnLabel}</button>
+                </div>
+                <div class="b mono mt8" style="font-size:17px;color:var(--green-tx)">
+                  合计 ${esc(fmtMoney(drill.type === 'income' ? drillSum.income : drillSum.expense, drillCur))}
+                </div>
+              </div>
+            ` : selectedAcc ? `
+              <div class="card blue" style="padding:12px 14px;margin-bottom:10px">
+                <div class="row-between">
+                  <div class="acc-name" style="color:var(--blue-tx)">
+                    <span>${esc(GROUP_MAP[selectedAcc.group] ? GROUP_MAP[selectedAcc.group].icon : '🏦')} ${esc(selectedAcc.name)}</span>
+                    <span class="pill ${selectedAcc.currency.toLowerCase()}">${selectedAcc.currency}</span>
+                  </div>
+                  <button type="button" class="btn xs ghost" onclick="APP.exitDetailMode()">← ${returnLabel}</button>
+                </div>
+                <div class="row-between mt8">
+                  <span class="xs" style="color:var(--blue-tx)">全部历史明细 · 共 ${filtered.length} 笔 · 含笔后余额</span>
+                  <span class="b mono" style="font-size:15px;color:var(--blue-tx)">
+                    ${selectedAcc.investMode === 'property'
+                      ? `剩余房贷 ${esc(fmtMoney(Math.max(0, round2((selectedAcc.mortgageBase || 0) - selectedAccCurBal)), selectedAcc.currency))}`
+                      : `当前余额 ${esc(fmtMoney(selectedAccCurBal, selectedAcc.currency))}`}
+                  </span>
+                </div>
+              </div>
+            ` : ''}
 
-          ${selectedAcc ? `
+            <div class="card soft" style="padding:8px 10px;margin-bottom:10px">
+              <div class="row">
+                <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 在当前明细中搜索备注、金额..."
+                  value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
+                ${f.q ? `<button type="button" class="btn xs ghost" onclick="APP.setFilter('q', '')">清空</button>` : ''}
+              </div>
+            </div>
+          `}
+
+          ${(!isDetailMode && selectedAcc) ? `
             <div class="card blue" style="padding:9px 12px;margin-bottom:10px">
               <div class="row-between">
                 <span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔 · 含笔后余额）</span>
@@ -3943,6 +3979,9 @@
       // =====================================================================
       window.APP = {
         setTab(tab) {
+          if (tab === 'home' && (ui.filter.detailMode || ui.filter.reportDrill)) {
+            ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' };
+          }
           ui.tab = tab;
           render();
         },
@@ -4123,7 +4162,7 @@
           }
         },
         resetFilters() {
-          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null };
+          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' };
           render();
         },
         jumpToReportSubcat(type, cat1, cat2) {
@@ -4144,13 +4183,22 @@
               cat2,
               currency: r.currency,
             },
+            detailMode: true,
+            returnTab: 'reports',
           };
           ui.showAllMonthTx = false;
           render();
           window.scrollTo(0, 0);
         },
+        exitDetailMode() {
+          const back = ui.filter.returnTab || (ui.filter.reportDrill ? 'reports' : 'accounts');
+          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' };
+          ui.tab = back;
+          render();
+          window.scrollTo(0, 0);
+        },
         returnToReport() {
-          ui.filter.reportDrill = null;
+          ui.filter = { q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' };
           ui.tab = 'reports';
           render();
           window.scrollTo(0, 0);
@@ -4818,8 +4866,9 @@
           showToast(`已调整余额 (${fmtMoney(delta, acc.currency, { plus: true })})`, 'ok');
         },
         jumpToAccountTx(id) {
+          const prevTab = ui.tab === 'investments' ? 'investments' : 'accounts';
           ui.tab = 'home';
-          ui.filter = { q: '', type: 'all', accountId: id, currency: 'all', reportDrill: null };
+          ui.filter = { q: '', type: 'all', accountId: id, currency: 'all', reportDrill: null, detailMode: true, returnTab: prevTab };
           ui.showAllMonthTx = false;
           render();
           window.scrollTo(0, 0);

@@ -272,6 +272,12 @@ test('8. Account detail view (jumpToAccountTx) shows ALL historical months, not 
     assert.ok(html.includes('mid_2026_record'), 'Should include 2026-04 transaction');
     assert.ok(html.includes('dec_2026_record'), 'Should include 2026-12 transaction');
     assert.ok(!html.includes('other_acc_record'), 'Should exclude other account transactions');
+    assert.equal(document.getElementById('open-entry-btn'), null, 'Focused detail view hides Quick Entry button');
+    assert.equal(document.querySelector('.card.hero'), null, 'Focused detail view hides monthly summary hero');
+    // Tapping Home tab returns to normal Home view with hero & quick entry button
+    APP.setTab('home');
+    assert.ok(document.getElementById('open-entry-btn'), 'Returning to Home restores Quick Entry button');
+    assert.ok(document.querySelector('.card.hero'), 'Returning to Home restores monthly summary hero');
   } finally {
     app.close();
   }
@@ -683,6 +689,8 @@ test('17. Report subcategory drilldown jumps to matching period transactions (mo
 
     APP.jumpToReportSubcat('income', '职业收入', '工资收入');
     assert.equal(T.ui.tab, 'home');
+    assert.equal(document.getElementById('open-entry-btn'), null, 'Report drilldown hides Quick Entry button');
+    assert.equal(document.querySelector('.card.hero'), null, 'Report drilldown hides monthly summary hero');
     let html = document.getElementById('app').textContent;
     assert.ok(html.includes('2026年1月'));
     assert.ok(html.includes('共 4 笔'));
