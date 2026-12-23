@@ -488,6 +488,7 @@
       // =====================================================================
       // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
       // =====================================================================
+      const APP_VERSION        = '2026.12.23-r2';
       const STORAGE_KEY        = 'simple_ledger_pwa_v1';
       const TOKEN_KEY          = 'simple_ledger_gh_token';
       const GIST_KEY           = 'simple_ledger_gh_gist_id';
@@ -3080,6 +3081,11 @@
               <button type="button" class="btn xs danger" onclick="APP.confirmResetLocal()">清空本地</button>
             </div>
           </div>
+
+          <div class="row-between xs" style="padding:4px 6px 14px">
+            <span>简账版本：${APP_VERSION}</span>
+            <button type="button" class="btn xs ghost" onclick="location.replace(location.pathname + '?v=' + Date.now())">🔄 强制刷新最新版本</button>
+          </div>
         `;
       }
 
@@ -3901,7 +3907,11 @@
           if (errMsg) return { error: errMsg };
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const list = await res.json();
-          const f = Array.isArray(list) ? list.find(g => g.files && g.files[GIST_FILENAME]) : null;
+          const matches = Array.isArray(list)
+            ? list.filter(g => g.files && g.files[GIST_FILENAME])
+                .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
+            : [];
+          const f = matches[0] || null;
           if (!f) return { notFound: true, error: '未在你的账号中找到云端账本备份' };
           targetUrl = f.url || ('https://api.github.com/gists/' + f.id);
           foundId = f.id;
