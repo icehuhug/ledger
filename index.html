@@ -1086,15 +1086,10 @@
         }
         // Chronological ascending: older date first; identical timestamp uses larger array index (older entry) first
         indexed.sort((a, b) => String(a.t.date).localeCompare(String(b.t.date)) || (b.idx - a.idx));
-        const acc = getAccountById(accId);
-        const isProp = acc && acc.group === 'invest' && acc.investMode === 'property';
         let bal = 0;
         for (const { t } of indexed) {
           const amt = Number(t.amount) || 0;
-          if (t.type === 'valuation') {
-            // For property accounts, valuation txs log equity updates and do NOT alter principal repayment balance
-            if (!isProp) bal = round2(bal + amt);
-          } else if (t.type === 'income' || t.type === 'adjust') {
+          if (t.type === 'income' || t.type === 'adjust' || t.type === 'valuation') {
             bal = round2(bal + amt);
           } else if (t.type === 'expense') {
             bal = round2(bal - amt);
@@ -2273,13 +2268,8 @@
       }
 
       function renderTxRow(t, base, rate, accCtx = null) {
-        const isPropCtx = Boolean(accCtx && accCtx.acc && accCtx.acc.investMode === 'property');
         const balHtml = (accCtx && accCtx.acc && accCtx.rawBal !== undefined)
-          ? (isPropCtx
-              ? (t.type === 'valuation'
-                  ? ''
-                  : `<div class="tx-bal">剩余房贷 ${esc(fmtMoney(Math.max(0, round2((accCtx.acc.mortgageBase || 0) - accCtx.rawBal)), accCtx.acc.currency))}</div>`)
-              : `<div class="tx-bal">余额 ${esc(fmtMoney(accCtx.rawBal, accCtx.acc.currency))}</div>`)
+          ? `<div class="tx-bal">余额 ${esc(fmtMoney(accCtx.rawBal, accCtx.acc.currency))}</div>`
           : '';
         if (t.type === 'valuation') {
           const acc = getAccountById(t.accountId);
@@ -3107,6 +3097,9 @@
           const e = ui.entry;
           const fx = state.fx;
           const balances = computeAccountBalances();
+          const entryAccBal = a => (a.group === 'invest' && a.investMode === 'property')
+            ? getPropertyStats(a, balances).equity
+            : (balances[a.id] || 0);
           const activeAccs = state.accounts.filter(a => !a.archived);
           const selAcc = getAccountById(e.accountId) || activeAccs[0];
           const fromAcc = getAccountById(e.fromAccountId) || activeAccs[0];
@@ -3154,13 +3147,13 @@
                     <button type="button" class="btn xs ghost" onclick="APP.swapTransferAccounts()">⇄ 互换账户</button>
                   </div>
                   <select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.fromAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(entryAccBal(a), a.currency))})</option>`).join('')}
                   </select>
                 </div>
                 <div>
                   <label class="lbl">转入账户</label>
                   <select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">
-                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(balances[a.id] || 0, a.currency))})</option>`).join('')}
+                    ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.toAccountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] (${esc(fmtMoney(entryAccBal(a), a.currency))})</option>`).join('')}
                   </select>
                 </div>
               </div>
@@ -3171,7 +3164,7 @@
                   <span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span>
                 </div>
                 <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">
-                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(balances[a.id] || 0, a.currency))}</option>`).join('')}
+                  ${activeAccs.map(a => `<option value="${esc(a.id)}" ${a.id === e.accountId ? 'selected' : ''}>${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(entryAccBal(a), a.currency))}</option>`).join('')}
                 </select>
               </div>
             `}
@@ -4364,9 +4357,15 @@
           } else {
             const acc = getAccountById($('etx-acc').value);
             if (!acc) return showToast('账户无效', 'err');
+            const prevAmt = Number(tx.amount) || 0;
+            const prevAccId = tx.accountId;
             tx.accountId = acc.id;
             tx.currency = acc.currency;
             tx.amount = amt;
+            if (tx.type === 'valuation' && acc.group === 'invest' && acc.investMode === 'property' && prevAccId === acc.id) {
+              acc.propertyValue = Math.max(0, round2((acc.propertyValue || 0) + (amt - prevAmt)));
+              acc.updatedAt = nowTs();
+            }
             if (tx.type !== 'adjust' && tx.type !== 'valuation') {
               tx.cat1 = $('etx-cat1').value;
               tx.cat2 = $('etx-cat2') ? $('etx-cat2').value : '';
@@ -4379,6 +4378,14 @@
           showToast('已更新流水', 'ok');
         },
         deleteTx(id) {
+          const victim = state.transactions.find(x => x.id === id);
+          if (victim && victim.type === 'valuation' && victim.accountId) {
+            const acc = getAccountById(victim.accountId);
+            if (acc && acc.group === 'invest' && acc.investMode === 'property') {
+              acc.propertyValue = Math.max(0, round2((acc.propertyValue || 0) - (Number(victim.amount) || 0)));
+              acc.updatedAt = nowTs();
+            }
+          }
           state.transactions = state.transactions.filter(x => x.id !== id);
           if (!state.deletedIds) state.deletedIds = {};
           state.deletedIds[id] = nowTs();
@@ -4458,27 +4465,25 @@
             }
             if (investMode === 'property') {
               const curProp = getPropertyStats(acc);
+              const nextEquity = round2(propVal - propMort);
+              const eqDelta = round2(nextEquity - curBal);
               acc.propertyValue = propVal;
               acc.mortgageBase = round2(propMort + curProp.ledgerPrincipal);
               acc.paidPrincipalInit = round2(propPrin - curProp.ledgerPrincipal);
               acc.paidInterestInit = round2(propIntr - curProp.ledgerInterest);
               acc.valuationUpdatedAt = dateOnly(nowDateTimeStr());
-              if (prevPropStats) {
-                const nextEquity = round2(propVal - propMort);
-                const eqDelta = round2(nextEquity - prevPropStats.equity);
-                if (eqDelta !== 0) {
-                  state.transactions.unshift({
-                    id: uid('tx'),
-                    type: 'valuation',
-                    date: nowDateTimeStr(),
-                    cat1: '', cat2: '',
-                    accountId: acc.id,
-                    currency: acc.currency,
-                    amount: eqDelta,
-                    note: `更新净值至 ${fmtMoney(nextEquity, acc.currency)}（估值 ${fmtMoney(propVal, acc.currency)} / 房贷 ${fmtMoney(propMort, acc.currency)}）`,
-                    updatedAt: nowTs(),
-                  });
-                }
+              if (eqDelta !== 0) {
+                state.transactions.unshift({
+                  id: uid('tx'),
+                  type: 'valuation',
+                  date: nowDateTimeStr(),
+                  cat1: '', cat2: '',
+                  accountId: acc.id,
+                  currency: acc.currency,
+                  amount: eqDelta,
+                  note: `更新净值至 ${fmtMoney(nextEquity, acc.currency)}（估值 ${fmtMoney(propVal, acc.currency)} / 房贷 ${fmtMoney(propMort, acc.currency)}）`,
+                  updatedAt: nowTs(),
+                });
               }
             } else if (!Number.isNaN(targetBalRaw)) {
               const delta = round2(round2(targetBalRaw) - curBal);
@@ -4513,7 +4518,22 @@
               updatedAt: nowTs(),
             };
             state.accounts.push(newAcc);
-            if (investMode !== 'property') {
+            if (investMode === 'property') {
+              const initEquity = round2(propVal - propMort);
+              if (initEquity !== 0) {
+                state.transactions.unshift({
+                  id: uid('tx'),
+                  type: 'valuation',
+                  date: nowDateTimeStr(),
+                  cat1: '', cat2: '',
+                  accountId: newAcc.id,
+                  currency: cur,
+                  amount: initEquity,
+                  note: `房产初始净值（估值 ${fmtMoney(propVal, cur)} / 房贷 ${fmtMoney(propMort, cur)}）`,
+                  updatedAt: nowTs(),
+                });
+              }
+            } else {
               const initBal = Number.isNaN(targetBalRaw) ? 0 : round2(targetBalRaw);
               if (initBal !== 0) {
                 state.transactions.unshift({
@@ -4549,9 +4569,9 @@
           const intr = $('pval-intr') ? Math.max(0, round2(parseFloat($('pval-intr').value) || 0)) : curProp.paidInterestTotal;
           if (Number.isNaN(mv) || mv < 0) return showToast('请输入有效房屋估值', 'err');
           if (Number.isNaN(mort) || mort < 0) return showToast('请输入有效剩余房贷', 'err');
-          const prevEquity = curProp.equity;
+          const curBook = computeAccountBalances()[acc.id] || 0;
           const nextEquity = round2(mv - mort);
-          const eqDelta = round2(nextEquity - prevEquity);
+          const eqDelta = round2(nextEquity - curBook);
           acc.propertyValue = mv;
           acc.mortgageBase = round2(mort + curProp.ledgerPrincipal);
           acc.paidPrincipalInit = round2(prin - curProp.ledgerPrincipal);

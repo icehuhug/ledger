@@ -647,8 +647,9 @@ test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, v
     const prop = T.state.accounts.find(a => a.name === '国内房产');
     assert.equal(prop.investMode, 'property');
 
-    // Initial property setup must NOT change bank balance!
+    // Initial property setup must NOT change bank balance, AND underlying property balance === equity (估值 - 房贷)!
     assert.equal(T.computeAccountBalances()[cnyBank.id], 40000);
+    assert.equal(T.computeAccountBalances()[prop.id], 2100000, 'Underlying stored property balance must equal equity (3.3M - 1.2M)');
     const ps0 = T.getPropertyStats(prop);
     assert.equal(ps0.equity, 2100000);
     assert.equal(ps0.totalInvested, 1800000);
@@ -671,6 +672,7 @@ test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, v
     APP.executeMortgagePay(prop.id);
 
     assert.equal(T.computeAccountBalances()[cnyBank.id], 34000); // 40000 - 6000
+    assert.equal(T.computeAccountBalances()[prop.id], 2104000, 'Underlying property balance stays synced with equity after principal repayment');
     const ps1 = T.getPropertyStats(prop);
     assert.equal(ps1.mortgage, 1196000);
     assert.equal(ps1.equity, 2104000);
@@ -680,7 +682,7 @@ test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, v
     assert.equal(ps1.pl, 298000);
     assert.equal(T.computeNetWorth('CNY').netWorth, 2138000); // Only decreased by 2000 interest!
 
-    // Update property valuation (+100,000 -> 3,400,000) -> logs a hidden valuation tx without breaking mortgage!
+    // Update property valuation (+100,000 -> 3,400,000) -> updates underlying balance to 2,204,000 without breaking mortgage!
     APP.openPropertyValModal(prop.id);
     assert.equal($('pval-cost'), null, 'Update modal should only have the 4 fields');
     $('pval-market').value = '3400000';
@@ -691,13 +693,21 @@ test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, v
     assert.equal(ps2.paidPrincipalTotal, 1504000, 'Valuation update must NOT alter paid principal');
     assert.equal(ps2.equity, 2204000);
     assert.equal(ps2.pl, 398000);
+    assert.equal(T.computeAccountBalances()[prop.id], 2204000, 'Underlying property balance updates to 2,204,000 (估值 - 房贷)');
     assert.ok(T.state.transactions.some(t => t.type === 'valuation' && t.accountId === prop.id && t.amount === 100000));
 
-    // Hidden from Home tab, visible in Property detail view!
+    // Entry modal account selector also shows updated property balance (¥2,204,000.00)!
+    APP.openEntryModal();
+    assert.ok(document.getElementById('modal-root').textContent.includes('¥2,204,000.00'));
+    APP.closeModal();
+
+    // Hidden from Home tab, visible in Property detail view with running balance!
     APP.setTab('home');
     assert.ok(!document.getElementById('app').textContent.includes('净值更新'));
     APP.jumpToAccountTx(prop.id);
-    assert.ok(document.getElementById('app').textContent.includes('净值更新'));
+    const propDetailTxt = document.getElementById('app').textContent;
+    assert.ok(propDetailTxt.includes('净值更新'));
+    assert.ok(propDetailTxt.includes('余额 ¥2,204,000.00'));
 
     // Render Investments & Accounts tabs cleanly and verify P/L + % shows on property card
     APP.setTab('investments');
