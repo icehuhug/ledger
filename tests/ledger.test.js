@@ -414,10 +414,16 @@ test('13. Manual investment valuation updates Net Worth and P/L without pollutin
       { id: 't_buy', type: 'transfer', date: '2026-12-05 10:00:00', fromAccountId: bankAcc.id, toAccountId: fundAcc.id, currency: 'CNY', amount: 10000, toCurrency: 'CNY', toAmount: 10000, note: '' }
     );
 
-    // Update current market value to 11,500 CNY (+1,500 unrealized profit)
+    // Update current market value to 11,500 CNY (+1,500 valuation update)
     APP.openValuationModal(fundAcc.id);
     $('val-market').value = '11500';
     APP.saveValuation(fundAcc.id);
+
+    // Account balance itself is updated to 11,500 via a dedicated 'valuation' transaction!
+    assert.equal(T.computeAccountBalances()[fundAcc.id], 11500);
+    const valTx = T.state.transactions.find(t => t.type === 'valuation' && t.accountId === fundAcc.id);
+    assert.ok(valTx, 'Should create a valuation transaction');
+    assert.equal(valTx.amount, 1500);
 
     const pf = T.computeInvestmentPortfolio('CNY');
     assert.equal(pf.totalValue, 11500);
@@ -428,10 +434,20 @@ test('13. Manual investment valuation updates Net Worth and P/L without pollutin
     // Net Worth reflects 11,500 CNY = 2,300 AUD
     assert.equal(T.computeNetWorth('AUD').netWorth, 2300);
 
-    // Income/Expense report is untouched (0 income, 0 expense!)
+    // Valuation transaction is HIDDEN from Home feed and monthly/quarterly/yearly reports!
+    APP.setTab('home');
+    assert.ok(!app.document.getElementById('app').textContent.includes('净值更新'), 'Valuation tx must NOT appear on Home tab');
+    const periodTxs = T.filterTransactionsForPeriod('year', valTx.date.slice(0, 4), 'ALL');
+    assert.ok(!periodTxs.some(t => t.type === 'valuation'), 'Valuation tx must NOT appear in period reports');
     const mSum = T.summarizeTransactions(T.state.transactions, 'AUD', T.state.fx);
     assert.equal(mSum.income, 0);
     assert.equal(mSum.expense, 0);
+
+    // Clicking into the investment account DOES show the valuation transaction & post-update balance!
+    APP.jumpToAccountTx(fundAcc.id);
+    const detailText = app.document.getElementById('app').textContent;
+    assert.ok(detailText.includes('净值更新'), 'Account detail view shows valuation update row');
+    assert.ok(detailText.includes('余额 ¥11,500.00'), 'Account detail view shows updated running balance');
   } finally {
     app.close();
   }
@@ -598,10 +614,10 @@ test('15. Full brokerage flow: transfer into cash -> buy/add shares (加仓) -> 
   }
 });
 
-test('16. Property investment: equity, mortgage principal (non-expense), pre-ledger totals, and include-property toggle', async () => {
+test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, valuation log, and toggle', async () => {
   const app = await loadApp();
   try {
-    const { T, APP, $ } = app;
+    const { T, APP, $, document } = app;
     const cnyBank = T.state.accounts.find(a => a.currency === 'CNY');
     T.state.baseCurrency = 'CNY';
 
@@ -610,52 +626,82 @@ test('16. Property investment: equity, mortgage principal (non-expense), pre-led
       { id: 'c0', type: 'adjust', date: '2025-10-01 00:00:00', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '' },
       { id: 'r1', type: 'income', date: '2026-09-27 10:00:00', cat1: '职业收入', cat2: '经营所得', accountId: cnyBank.id, currency: 'CNY', amount: 20000, note: '房租' },
     ];
-    const bankBalBefore = T.computeAccountBalances()[cnyBank.id]; // 20000 + 20000 = 40000
-    assert.equal(bankBalBefore, 40000);
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 40000);
 
-    // Create property account: value 3,000,000 CNY, remaining mortgage 800,000 CNY, purchase 2,800,000
+    // Create property account with ONLY the 4 required fields (no purchasePrice/cost input!)
+    // Value 3,300,000, Mortgage 1,200,000 -> Equity = 2,100,000
+    // Paid Principal (incl. down payment) 1,500,000 + Paid Interest 300,000 -> Total Invested = 1,800,000
+    // P/L = 2,100,000 - 1,800,000 = +300,000 (+16.67%)
     APP.openInvestAccountModal();
     $('acc-name').value = '国内房产';
     $('acc-cur').value = 'CNY';
     $('acc-grp').value = 'invest';
     $('acc-invest-mode').value = 'property';
     APP.onAccountGroupChange('invest');
-    $('acc-prop-val').value = '3000000';
-    $('acc-prop-mort').value = '800000';
-    $('acc-prop-cost').value = '2800000';
-    $('acc-prop-prin').value = '400000';
-    $('acc-prop-intr').value = '250000';
+    assert.equal($('acc-prop-cost'), null, 'Purchase cost field should be removed');
+    $('acc-prop-val').value = '3300000';
+    $('acc-prop-mort').value = '1200000';
+    $('acc-prop-prin').value = '1500000';
+    $('acc-prop-intr').value = '300000';
     APP.saveAccount('');
     const prop = T.state.accounts.find(a => a.name === '国内房产');
     assert.equal(prop.investMode, 'property');
-    // Pre-ledger paid principal/interest must NOT change bank balance or Net Worth!
-    assert.equal(T.computeAccountBalances()[cnyBank.id], 40000);
-    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidPrincipalTotal, 400000);
-    assert.equal(T.getPropertyStats(prop, T.computeAccountBalances()).paidInterestTotal, 250000);
 
-    // Net worth with property: 40000 + (3000000 - 800000) = 2,240,000; without property: 40,000
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2240000);
+    // Initial property setup must NOT change bank balance!
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 40000);
+    const ps0 = T.getPropertyStats(prop);
+    assert.equal(ps0.equity, 2100000);
+    assert.equal(ps0.totalInvested, 1800000);
+    assert.equal(ps0.pl, 300000);
+    assert.equal(ps0.plPct, 16.67);
+
+    // Portfolio & Net Worth with/without property
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2140000); // 40000 + 2100000
     APP.toggleIncludeProperty();
     assert.equal(T.computeNetWorth('CNY').netWorth, 40000);
     APP.toggleIncludeProperty();
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2240000);
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2140000);
 
-    // Pay mortgage: 4000 principal (NOT expense) + 1000 interest (expense) from cnyBank
+    // Pay mortgage: 4000 principal (transfer -> NOT expense) + 2000 interest (expense) from cnyBank
+    // Equity increases by +4000 (2,104,000), Total Invested increases by +6000 (1,806,000) -> P/L = +298,000!
     APP.openMortgagePayModal(prop.id);
     $('mpay-from').value = cnyBank.id;
     $('mpay-prin').value = '4000';
-    $('mpay-int').value = '1000';
+    $('mpay-int').value = '2000';
     APP.executeMortgagePay(prop.id);
 
-    assert.equal(T.computeAccountBalances()[cnyBank.id], 35000); // 40000 - 5000
-    const finalPs = T.getPropertyStats(prop, T.computeAccountBalances());
-    assert.equal(finalPs.mortgage, 796000); // 800000 - 4000
-    assert.equal(finalPs.paidPrincipalTotal, 404000); // 400000 init + 4000 new
-    assert.equal(finalPs.paidInterestTotal, 251000);  // 250000 init + 1000 new interest
-    assert.equal(T.computeNetWorth('CNY').netWorth, 2239000); // Only decreased by 1000 interest!
+    assert.equal(T.computeAccountBalances()[cnyBank.id], 34000); // 40000 - 6000
+    const ps1 = T.getPropertyStats(prop);
+    assert.equal(ps1.mortgage, 1196000);
+    assert.equal(ps1.equity, 2104000);
+    assert.equal(ps1.paidPrincipalTotal, 1504000);
+    assert.equal(ps1.paidInterestTotal, 302000);
+    assert.equal(ps1.totalInvested, 1806000);
+    assert.equal(ps1.pl, 298000);
+    assert.equal(T.computeNetWorth('CNY').netWorth, 2138000); // Only decreased by 2000 interest!
 
-    // Render Investments & Accounts tabs cleanly
+    // Update property valuation (+100,000 -> 3,400,000) -> logs a hidden valuation tx without breaking mortgage!
+    APP.openPropertyValModal(prop.id);
+    assert.equal($('pval-cost'), null, 'Update modal should only have the 4 fields');
+    $('pval-market').value = '3400000';
+    APP.savePropertyVal(prop.id);
+
+    const ps2 = T.getPropertyStats(prop);
+    assert.equal(ps2.mortgage, 1196000, 'Valuation update must NOT alter remaining mortgage');
+    assert.equal(ps2.paidPrincipalTotal, 1504000, 'Valuation update must NOT alter paid principal');
+    assert.equal(ps2.equity, 2204000);
+    assert.equal(ps2.pl, 398000);
+    assert.ok(T.state.transactions.some(t => t.type === 'valuation' && t.accountId === prop.id && t.amount === 100000));
+
+    // Hidden from Home tab, visible in Property detail view!
+    APP.setTab('home');
+    assert.ok(!document.getElementById('app').textContent.includes('净值更新'));
+    APP.jumpToAccountTx(prop.id);
+    assert.ok(document.getElementById('app').textContent.includes('净值更新'));
+
+    // Render Investments & Accounts tabs cleanly and verify P/L + % shows on property card
     APP.setTab('investments');
+    assert.ok(document.getElementById('app').textContent.includes('+¥398,000.00'));
     APP.setTab('accounts');
     assert.equal(app.errors.length, 0);
   } finally {
@@ -850,5 +896,45 @@ test('19. Automatic two-person cloud sync merges concurrent edits & tombstones w
     appA.close();
     appB.close();
     appC.close();
+  }
+});
+
+test('20. Accounts tab asset allocation groups non-invest by 1st-level category and lists invest accounts individually', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    T.state.baseCurrency = 'AUD';
+    T.state.accounts = [
+      { id: 'b1', name: 'Bank One', currency: 'AUD', group: 'bank', archived: false, order: 0 },
+      { id: 'b2', name: 'Bank Two', currency: 'AUD', group: 'bank', archived: false, order: 1 },
+      { id: 'w1', name: '微信余额', currency: 'AUD', group: 'wallet', archived: false, order: 2 },
+      { id: 'i1', name: '招行理财', currency: 'AUD', group: 'invest', investMode: 'manual', archived: false, order: 3 },
+      { id: 'p1', name: '我的房产', currency: 'AUD', group: 'invest', investMode: 'property', propertyValue: 5000, mortgageBase: 1000, paidPrincipalInit: 3000, paidInterestInit: 500, archived: false, order: 4 },
+    ];
+    T.state.transactions = [
+      { id: 't1', type: 'adjust', date: '2026-01-01 00:00:00', accountId: 'b1', currency: 'AUD', amount: 1500, note: '' },
+      { id: 't2', type: 'adjust', date: '2026-01-01 00:00:00', accountId: 'b2', currency: 'AUD', amount: 1500, note: '' },
+      { id: 't3', type: 'adjust', date: '2026-01-01 00:00:00', accountId: 'w1', currency: 'AUD', amount: 1000, note: '' },
+      { id: 't4', type: 'adjust', date: '2026-01-01 00:00:00', accountId: 'i1', currency: 'AUD', amount: 2000, note: '' },
+    ];
+    // Total assets in allocation = Bank 3000 (30%) + Wallet 1000 (10%) + 招行理财 2000 (20%) + 我的房产 4000 (40%) = 10,000
+    APP.setTab('accounts');
+    const htmlWithProp = document.getElementById('app').textContent;
+    assert.ok(htmlWithProp.includes('资产分布'));
+    assert.ok(htmlWithProp.includes('我的房产 40%'));
+    assert.ok(htmlWithProp.includes('银行储蓄 30%'));
+    assert.ok(htmlWithProp.includes('招行理财 20%'));
+    assert.ok(htmlWithProp.includes('电子钱包 / 现金 10%'));
+    assert.ok(!htmlWithProp.includes('Bank One 15%'), 'Individual bank accounts should be grouped under 银行储蓄');
+
+    // Toggle off property -> Total = 6,000 -> Bank 50%, 招行理财 33.33%, Wallet 16.67%
+    APP.toggleIncludeProperty();
+    const htmlNoProp = document.getElementById('app').textContent;
+    assert.ok(!htmlNoProp.includes('我的房产'));
+    assert.ok(htmlNoProp.includes('银行储蓄 50%'));
+    assert.ok(htmlNoProp.includes('招行理财 33.33%'));
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
   }
 });
