@@ -226,7 +226,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.23-r6';
+    const APP_VERSION = '2026.12.23-r7';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -617,7 +617,8 @@
       return { marketValue: round2(marketValue), costBasis: round2(costBasis), pl: round2(pl), plPct: costBasis > 0 ? round2((pl / costBasis) * 100) : 0 };
     }
     const sumAccTxs = (accId, type, txList = state.transactions) => round2(txList.reduce((s, t) => (t.type === type && t.accountId === accId ? s + (Number(t.amount) || 0) : s), 0));
-    const getAccountRealizedIncome = (accId, txList) => sumAccTxs(accId, 'income', txList);
+    const isInvestReturnTx = t => !!(t && t.type === 'income' && /利息|理财|分红|股息|投资收益|基金收益|债券收益|dividend|interest/i.test(`${t.cat2 || ''} ${t.cat1 || ''}`));
+    const getAccountRealizedIncome = (accId, txList = state.transactions) => round2(txList.reduce((s, t) => (t.accountId === accId && isInvestReturnTx(t) ? s + (Number(t.amount) || 0) : s), 0));
     const getAccountValuationSum = (accId, txList) => sumAccTxs(accId, 'valuation', txList);
     const getPropertyLedgerPrincipal = (accId, txList = state.transactions) => round2(txList.reduce((s, t) => (t.type === 'valuation' ? s : s + txDeltaForAccount(t, accId)), 0));
 
@@ -766,7 +767,7 @@
           const delta = txDeltaForAccount(t, acc.id);
           if (delta === 0) continue;
           const d = dateOnly(t.date); bump(d);
-          if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t))) {
+          if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t)) || (t.type === 'income' && !isInvestReturnTx(t))) {
             flows.push({ date: d, cf: -delta }); extIn = round2(extIn + delta);
           }
         }
@@ -778,7 +779,7 @@
         }
       } else {
         for (const t of state.transactions) {
-          if (t.type === 'valuation' || t.type === 'income') continue;
+          if (t.type === 'valuation' || isInvestReturnTx(t)) continue;
           const delta = txDeltaForAccount(t, acc.id);
           if (delta !== 0) { const d = dateOnly(t.date); flows.push({ date: d, cf: -delta }); bump(d); }
         }
@@ -816,8 +817,8 @@
         for (const t of state.transactions) {
           const d = txDeltaForAccount(t, acc.id); if (d === 0) continue;
           const m = monthOnly(t.date);
-          if (t.type === 'income') realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0));
-          else if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t))) extFlow[m] = round2((extFlow[m] || 0) + d);
+          if (isInvestReturnTx(t)) realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0));
+          else if (t.type === 'transfer' || (t.type === 'adjust' && !isHoldingsTradeAdjust(t)) || (t.type === 'income' && !isInvestReturnTx(t))) extFlow[m] = round2((extFlow[m] || 0) + d);
         }
         const principal = new Array(months.length);
         let p = detail.cost || 0;
@@ -874,7 +875,7 @@
           const d = txDeltaForAccount(t, acc.id); if (d === 0) continue;
           const m = monthOnly(t.date);
           if (t.type === 'valuation') { valTx[m] = round2((valTx[m] || 0) + (Number(t.amount) || 0)); hasAnchor[m] = true; }
-          else if (t.type === 'income') { realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0)); hasAnchor[m] = true; }
+          else if (isInvestReturnTx(t)) { realized[m] = round2((realized[m] || 0) + (Number(t.amount) || 0)); hasAnchor[m] = true; }
           else netFlow[m] = round2((netFlow[m] || 0) + d);
         }
         const legacy = Number(acc.valuationDelta) || 0;

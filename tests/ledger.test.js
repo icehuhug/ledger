@@ -1181,3 +1181,79 @@ test('24. Historical snapshot backfill, brokerage auto-snapshot, P/L conservatio
     app.close();
   }
 });
+
+test('25. Non-investment income (e.g. RSU salary/bonus) into brokerage counts as principal cost, NOT investment profit', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $ } = app;
+    const nowY = new Date().getFullYear(), nowM = String(new Date().getMonth() + 1).padStart(2, '0');
+    const curMonth = `${nowY}-${nowM}`;
+    const vestMonth = T.shiftMonth(curMonth, -12);
+
+    // Create US brokerage account + manual fund account
+    T.state.accounts.push(
+      { id: 'rsu_stk', name: '公司股票账户', currency: 'USD', group: 'invest', investMode: 'holdings', holdings: [], order: 10 },
+      { id: 'yeb_man', name: '余额宝', currency: 'CNY', group: 'invest', investMode: 'manual', order: 11 },
+    );
+
+    // 1. Company vests $20,000 RSU as 职业收入 -> 工资收入 into stock account cash
+    T.state.transactions.push({
+      id: 'tx_rsu', type: 'income', date: `${vestMonth}-15 10:00:00`,
+      cat1: '职业收入', cat2: '工资收入', accountId: 'rsu_stk', currency: 'USD', amount: 20000, note: 'RSU归属',
+    });
+
+    // Before buying shares: cost = 20000, value = 20000, P/L MUST be 0 (not +20000!)
+    let pf = T.computeInvestmentPortfolio('USD');
+    let d = pf.details.find(x => x.acc.id === 'rsu_stk');
+    assert.equal(d.cash, 20000);
+    assert.equal(d.realized, 0, 'RSU income must NOT be counted as realized investment gain');
+    assert.equal(d.cost, 20000);
+    assert.equal(d.value, 20000);
+    assert.equal(d.pl, 0);
+
+    // 2. Use that $20,000 RSU cash to buy 100 shares @ $200, then price rises to $220 (+$2,000 appreciation)
+    APP.openHoldingModal('rsu_stk', null);
+    $('hold-sym').value = 'GOOG';
+    $('hold-shares').value = '100';
+    $('hold-cost').value = '200';
+    $('hold-price').value = '220';
+    $('hold-deduct-cash').checked = true;
+    APP.saveHolding('rsu_stk', '');
+
+    // Also record $200 dividend (其他收入 -> 理财收入) — this SHOULD count as investment profit!
+    T.state.transactions.push({
+      id: 'tx_div', type: 'income', date: `${curMonth}-10 10:00:00`,
+      cat1: '其他收入', cat2: '理财收入', accountId: 'rsu_stk', currency: 'USD', amount: 200, note: '股息',
+    });
+
+    pf = T.computeInvestmentPortfolio('USD');
+    d = pf.details.find(x => x.acc.id === 'rsu_stk');
+    assert.equal(d.cash, 200);
+    assert.equal(d.realized, 200, 'Dividend IS realized investment return');
+    assert.equal(d.cost, 20000, 'RSU principal cost remains exactly $20,000');
+    assert.equal(d.value, 22200);
+    assert.equal(d.pl, 2200, 'P/L is strictly appreciation ($2000) + dividend ($200)');
+    assert.equal(d.plPct, 11);
+    assert.ok(d.xirr !== null && d.xirr > 9.5 && d.xirr < 12.5, `Expected ~11% XIRR from vest date, got ${d.xirr}`);
+
+    // Monthly series: vestMonth has netFlow=+20000 and monthPL=0 (NOT +20000!)
+    const perf = T.computeInvestmentPerformance(pf, { accountId: 'rsu_stk', range: 'all', baseCur: 'USD' });
+    const vestPt = perf.series.find(p => p.month === vestMonth);
+    assert.equal(vestPt.netFlow, 20000);
+    assert.equal(vestPt.monthPL, 0, 'RSU vesting month must not show RSU salary as investment P/L');
+
+    // 3. Same for manual account: bonus paid into 余额宝 = principal; 利息收入 = profit
+    T.state.transactions.push(
+      { id: 'y1', type: 'income', date: `${vestMonth}-15 10:00:00`, cat1: '职业收入', cat2: '奖金收入', accountId: 'yeb_man', currency: 'CNY', amount: 10000, note: '年终奖' },
+      { id: 'y2', type: 'income', date: `${curMonth}-01 10:00:00`, cat1: '其他收入', cat2: '利息收入', accountId: 'yeb_man', currency: 'CNY', amount: 300, note: '利息' },
+    );
+    const pfCny = T.computeInvestmentPortfolio('CNY');
+    const yD = pfCny.details.find(x => x.acc.id === 'yeb_man');
+    assert.equal(yD.netPrincipal, 10000);
+    assert.equal(yD.realized, 300);
+    assert.equal(yD.pl, 300);
+    assert.equal(yD.plPct, 3);
+  } finally {
+    app.close();
+  }
+});
