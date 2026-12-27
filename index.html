@@ -121,6 +121,21 @@
     .seg.c4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
     .snap-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border-top:1px solid #f1efe9; font-size:12px; cursor:pointer; }
     .snap-row:hover { background:#faf9f5; }
+    .acc-pick-btn { width:100%; border:1.5px solid var(--border); background:#fff; border-radius:12px; padding:9px 11px 9px 13px; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; position:relative; overflow:hidden; transition:border-color .15s,background .12s; }
+    .acc-pick-btn:active { background:#faf9f5; }
+    .acc-pick-btn::before,.acc-pick-row::before { content:''; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--border); }
+    .acc-pick-btn.cur-aud::before,.acc-pick-row.cur-aud::before { background:#0d9488; }
+    .acc-pick-btn.cur-cny::before,.acc-pick-row.cur-cny::before { background:#ea580c; }
+    .acc-pick-btn.cur-usd::before,.acc-pick-row.cur-usd::before { background:#4f46e5; }
+    .acc-pick-ico { width:32px; height:32px; border-radius:9px; background:#f5f4ee; display:inline-flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0; }
+    .acc-pick-row { width:100%; border:1px solid var(--border); background:#fff; border-radius:11px; padding:9px 11px 9px 13px; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; position:relative; overflow:hidden; margin-bottom:6px; transition:background .1s,border-color .12s; }
+    .acc-pick-row:hover { background:#faf9f5; }
+    .acc-pick-row.selected { background:var(--primary-soft); border-color:var(--primary); }
+    .batch-row { border:1px solid var(--border); background:#fff; border-radius:12px; padding:10px 11px; margin-bottom:8px; }
+    .batch-row.warn { border-color:var(--amber-bd); background:#fffdf7; }
+    .batch-row.err { border-color:var(--red-bd); background:#fffafa; }
+    .batch-row.muted { opacity:.68; background:#faf9f5; }
+    .batch-edit { margin-top:9px; padding-top:9px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:8px; }
     .seg button { border:none; background:transparent; color:var(--muted); padding:7px 6px; border-radius:9px; font-size:13px; font-weight:700; }
     .seg button.active { background:#fff; color:var(--text); box-shadow:0 1px 4px rgba(0,0,0,.08); }
     .seg button.active.exp { color:var(--red-tx); }
@@ -226,7 +241,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.23-r8';
+    const APP_VERSION = '2026.12.27-r1';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -566,7 +581,7 @@
     const pushTx = tx => state.transactions.unshift({
       id: uid('tx'), date: nowDateTimeStr(), cat1: '', cat2: '', accountId: '', fromAccountId: '', toAccountId: '', note: '', ...tx, updatedAt: nowTs(),
     });
-    const commit = (msg, close = true) => { if (close) ui.modal = null; saveState(); render(); if (msg) showToast(msg, 'ok'); };
+    const commit = (msg, close = true) => { if (close) { ui.modal = null; ui.accPicker = null; } saveState(); render(); if (msg) showToast(msg, 'ok'); };
 
     // 5. CORE ACCOUNTING & ANALYTICS ENGINE
     function txDeltaForAccount(t, accId) {
@@ -979,6 +994,37 @@
       state.investSnapshots.sort((a, b) => a.month.localeCompare(b.month));
     }
 
+    function getAccountFreqMeta(scene = 'expense', txList = state.transactions, nowMs = Date.now()) {
+      const active = state.accounts.filter(a => !a.archived);
+      const scores = Object.fromEntries(active.map(a => [a.id, { scene: 0, all: 0 }]));
+      let refMs = nowMs;
+      const parsed = [];
+      for (const t of (txList || [])) {
+        if (t.type !== 'expense' && t.type !== 'income' && t.type !== 'transfer') continue;
+        const ms = parseDateMs(t.date);
+        if (!Number.isFinite(ms)) continue;
+        if (ms > refMs) refMs = ms;
+        parsed.push({ t, ms });
+      }
+      for (const { t, ms } of parsed) {
+        const w = Math.pow(0.5, Math.max(0, (refMs - ms) / 86400000) / 30);
+        if (t.type === 'transfer') {
+          if (scores[t.fromAccountId]) { scores[t.fromAccountId].all += w; if (scene === 'transfer_from' || scene === 'all') scores[t.fromAccountId].scene += w; }
+          if (scores[t.toAccountId]) { scores[t.toAccountId].all += w; if (scene === 'transfer_to' || scene === 'all') scores[t.toAccountId].scene += w; }
+        } else if (scores[t.accountId]) {
+          scores[t.accountId].all += w;
+          if (scene === t.type || scene === 'all') scores[t.accountId].scene += w;
+        }
+      }
+      const list = active.map(acc => ({ acc, sceneScore: scores[acc.id].scene, allScore: scores[acc.id].all })).sort((a, b) => {
+        if (Math.abs(b.sceneScore - a.sceneScore) > 1e-6) return b.sceneScore - a.sceneScore;
+        if (Math.abs(b.allScore - a.allScore) > 1e-6) return b.allScore - a.allScore;
+        return (a.acc.order || 0) - (b.acc.order || 0);
+      });
+      return { list, scores };
+    }
+    const getSortedAccountsByFreq = (scene = 'expense', txList = state.transactions, nowMs = Date.now()) => getAccountFreqMeta(scene, txList, nowMs).list.map(x => x.acc);
+
     function computeNetWorth(baseCur = state.baseCurrency) {
       const balances = computeAccountBalances(), incProp = state.includePropertyInTotals !== false;
       let totalAssets = 0, totalLiabilities = 0, hasProperty = false;
@@ -1197,6 +1243,166 @@
       return { accounts, categories: { expense: buildCats('expense'), income: buildCats('income') }, transactions, counts: { income: incRows.length, expense: expRows.length, transfer: trfRows.length, adjust: balRows.length }, crossCurrencyNotes };
     }
 
+    function buildAiBatchPrompt() {
+      const accs = getSortedAccountsByFreq('all').map(a => `${a.name} [${a.currency}]`).join('、');
+      const fmtCats = list => (list || []).map(c => `${c.name}(${(c.children || []).join('/')})`).join('；');
+      const today = dateOnly(nowDateTimeStr());
+      return `请帮我解析图片中的消费/收入/转账记录，仅输出一个合法的 JSON 数组（不要多余解释）。参考今天日期：${today}。\n` +
+        `【我的账户】${accs}\n` +
+        `【支出分类】${fmtCats(state.categories.expense)}\n` +
+        `【收入分类】${fmtCats(state.categories.income)}\n` +
+        `【JSON 字段格式】\n` +
+        `[{"type":"expense","date":"YYYY-MM-DD HH:MM","amount":45.8,"account":"精确账户名","cat1":"一级分类","cat2":"二级分类","note":"商户/备注"}]\n` +
+        `说明：type 取 expense/income/transfer；转账用 fromAccount、toAccount（跨币种可加 toAmount）；amount 为正数，币种自动跟随账户。`;
+    }
+
+    function extractJsonPayload(rawText) {
+      let s = String(rawText || '').replace(/^\uFEFF/, '').trim();
+      if (!s) throw new Error('请先粘贴或上传 JSON 内容');
+      const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+      if (fence) s = fence[1].trim();
+      const tryParse = txt => { try { return JSON.parse(txt); } catch (e) { return null; } };
+      let parsed = tryParse(s);
+      if (!parsed) {
+        const a0 = s.indexOf('['), a1 = s.lastIndexOf(']');
+        if (a0 >= 0 && a1 > a0) parsed = tryParse(s.slice(a0, a1 + 1));
+      }
+      if (!parsed) {
+        const o0 = s.indexOf('{'), o1 = s.lastIndexOf('}');
+        if (o0 >= 0 && o1 > o0) parsed = tryParse(s.slice(o0, o1 + 1));
+      }
+      if (!parsed) throw new Error('未识别到有效 JSON，请检查括号或引号是否完整');
+      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.transactions) ? parsed.transactions : (Array.isArray(parsed.items) ? parsed.items : (Array.isArray(parsed.records) ? parsed.records : (Array.isArray(parsed.data) ? parsed.data : [parsed]))));
+      if (!arr.length) throw new Error('JSON 中没有可导入的流水记录');
+      return arr;
+    }
+
+    function parseFlexibleAmount(v) {
+      if (typeof v === 'number') return Number.isFinite(v) ? Math.abs(round2(v)) : 0;
+      const cleaned = String(v == null ? '' : v).replace(/[,，\sA$¥￥US€£$]/gi, '').replace(/[^\d.-]/g, '');
+      const n = parseFloat(cleaned);
+      return Number.isFinite(n) ? Math.abs(round2(n)) : 0;
+    }
+
+    function parseFlexibleDate(v) {
+      const raw = String(v == null ? '' : v).trim();
+      if (!raw) return { date: nowDateTimeStr(), fallback: true };
+      const s = raw.replace(/[年\/\.]/g, '-').replace(/月/g, '-').replace(/日/g, ' ').replace('T', ' ').replace(/Z$/i, '').replace(/\s+/g, ' ').trim();
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+      if (m) return { date: `${m[1]}-${pad2(m[2])}-${pad2(m[3])} ${pad2(m[4] || 12)}:${pad2(m[5] || 0)}:${pad2(m[6] || 0)}`, fallback: false };
+      m = s.match(/^(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+      if (m) return { date: `${new Date().getFullYear()}-${pad2(m[1])}-${pad2(m[2])} ${pad2(m[3] || 12)}:${pad2(m[4] || 0)}:${pad2(m[5] || 0)}`, fallback: false };
+      return { date: nowDateTimeStr(), fallback: true };
+    }
+
+    function matchAccountByNameOrId(ref) {
+      const q = String(ref == null ? '' : ref).trim();
+      if (!q) return null;
+      const pools = [state.accounts.filter(a => !a.archived), state.accounts];
+      const norm = x => String(x || '').toLowerCase().replace(/[\s\[\]()（）【】\-_·]/g, '');
+      const qL = q.toLowerCase(), qN = norm(q);
+      for (const list of pools) {
+        let hit = list.find(a => a.id === q) || list.find(a => a.name.trim().toLowerCase() === qL) || list.find(a => norm(a.name) === qN);
+        if (hit) return hit;
+        if (qN.length >= 2) {
+          const subs = list.filter(a => norm(a.name).includes(qN) || qN.includes(norm(a.name)));
+          if (subs.length === 1) return subs[0];
+        }
+      }
+      return null;
+    }
+
+    function matchCategoryForBatch(type, c1Raw, c2Raw) {
+      const list = state.categories[type] || [];
+      const c1s = String(c1Raw || '').trim(), c2s = String(c2Raw || '').trim();
+      if (!list.length) return { cat1: c1s || '其他', cat2: c2s || '', fallback: false };
+      if (c1s) {
+        const hit1 = list.find(c => c.name === c1s || c.name.toLowerCase() === c1s.toLowerCase());
+        if (hit1) {
+          if (c2s) {
+            const hit2 = (hit1.children || []).find(s => s === c2s || s.toLowerCase() === c2s.toLowerCase());
+            return { cat1: hit1.name, cat2: hit2 || c2s, fallback: false };
+          }
+          return { cat1: hit1.name, cat2: (hit1.children && hit1.children[0]) || '', fallback: false };
+        }
+      }
+      if (c2s) {
+        for (const c of list) {
+          const hit2 = (c.children || []).find(s => s === c2s || s.toLowerCase() === c2s.toLowerCase());
+          if (hit2) return { cat1: c.name, cat2: hit2, fallback: false };
+        }
+      }
+      const def1 = list.find(c => c.name === (type === 'income' ? '其他收入' : '其他杂项')) || list[list.length - 1];
+      const def2 = (def1.children || []).find(s => s === (type === 'income' ? '意外来钱' : '其他支出')) || (def1.children && def1.children[0]) || '';
+      return { cat1: def1.name, cat2: def2, fallback: Boolean(c1s || c2s) };
+    }
+
+    const batchDupKey = t => `${t.type}|${dateOnly(t.date)}|${round2(t.amount).toFixed(2)}|${t.type === 'transfer' ? `${t.fromAccountId}>${t.toAccountId}` : t.accountId}`;
+    function validateBatchRows(rows) {
+      const existing = new Set(state.transactions.filter(t => t.type === 'expense' || t.type === 'income' || t.type === 'transfer').map(batchDupKey));
+      const seenBatch = new Set();
+      rows.forEach(r => {
+        r.error = '';
+        r.isDup = false;
+        if (!(Number(r.amount) > 0)) r.error = '金额须大于 0';
+        if (r.type === 'transfer') {
+          const fA = getAccountById(r.fromAccountId), tA = getAccountById(r.toAccountId);
+          r.currency = fA ? fA.currency : state.baseCurrency;
+          r.toCurrency = tA ? tA.currency : r.currency;
+          if (!r.error && (!fA || !tA || fA.id === tA.id)) r.error = '请选择不同的转出和转入账户';
+          if (fA && tA && fA.currency !== tA.currency && !(Number(r.toAmount) > 0) && Number(r.amount) > 0) {
+            r.toAmount = round2(convertAmount(r.amount, fA.currency, tA.currency, state.fx));
+          } else if (fA && tA && fA.currency === tA.currency) r.toAmount = round2(r.amount);
+        } else {
+          const acc = getAccountById(r.accountId);
+          r.currency = acc ? acc.currency : state.baseCurrency;
+          if (!r.error && !acc) r.error = r.rawAccount ? `未匹配到账户「${r.rawAccount}」` : '请选择账户';
+        }
+        if (!r.error) {
+          const k = batchDupKey(r);
+          if (existing.has(k) || seenBatch.has(k)) r.isDup = true;
+          else seenBatch.add(k);
+        }
+      });
+      return rows;
+    }
+
+    function parseBatchJsonTransactions(rawText) {
+      const arr = extractJsonPayload(rawText);
+      const rows = arr.map((item, i) => {
+        const obj = (item && typeof item === 'object') ? item : {};
+        const rt = String(obj.type || 'expense').trim().toLowerCase();
+        const type = (rt === 'income' || rt === '收入' || rt === 'in') ? 'income' : ((rt === 'transfer' || rt === '转账') ? 'transfer' : 'expense');
+        const amount = parseFlexibleAmount(obj.amount ?? obj.money ?? obj.value);
+        const dt = parseFlexibleDate(obj.date || obj.time || obj.datetime);
+        const note = String(obj.note ?? obj.memo ?? obj.remark ?? obj.description ?? '').trim();
+        const warnings = [];
+        if (dt.fallback) warnings.push('日期已默认今天');
+        if (type === 'transfer') {
+          const rawF = obj.fromAccount || obj.from || obj.fromAccountId || '', rawT = obj.toAccount || obj.to || obj.toAccountId || '';
+          const fA = matchAccountByNameOrId(rawF), tA = matchAccountByNameOrId(rawT);
+          let toAmount = parseFlexibleAmount(obj.toAmount ?? obj.targetAmount);
+          if (fA && tA && fA.currency !== tA.currency && !(toAmount > 0) && amount > 0) {
+            toAmount = round2(convertAmount(amount, fA.currency, tA.currency, state.fx));
+            warnings.push('跨币种已按当前汇率折算');
+          }
+          return { _id: i + 1, selected: true, expanded: false, type, date: dt.date, amount, accountId: '', fromAccountId: fA ? fA.id : '', toAccountId: tA ? tA.id : '', toAmount: toAmount || amount, currency: fA ? fA.currency : state.baseCurrency, toCurrency: tA ? tA.currency : state.baseCurrency, cat1: '', cat2: '', note, rawAccount: `${rawF}→${rawT}`, warnings, error: '', isDup: false };
+        }
+        const rawAcc = obj.account || obj.accountName || obj.accountId || '';
+        const acc = matchAccountByNameOrId(rawAcc);
+        const cat = matchCategoryForBatch(type, obj.cat1 || obj.category || obj.category1, obj.cat2 || obj.subCategory || obj.category2);
+        if (cat.fallback) warnings.push('分类已归为默认，可点击调整');
+        return { _id: i + 1, selected: true, expanded: false, type, date: dt.date, amount, accountId: acc ? acc.id : '', fromAccountId: '', toAccountId: '', toAmount: 0, currency: acc ? acc.currency : state.baseCurrency, toCurrency: '', cat1: cat.cat1, cat2: cat.cat2, note, rawAccount: String(rawAcc || ''), warnings, error: '', isDup: false };
+      });
+      validateBatchRows(rows);
+      let errExp = 0;
+      rows.forEach(r => {
+        r.selected = !r.error && !r.isDup;
+        if (r.error && errExp < 3) { r.expanded = true; errExp++; }
+      });
+      return rows;
+    }
+
     // 7. UI STATE
     const defaultFilter = () => ({ q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' });
     const ui = {
@@ -1205,8 +1411,19 @@
       filter: defaultFilter(), showAllMonthTx: false,
       report: { granularity: 'month', mode: 'expense', currency: 'ALL', monthKey: '', quarterKey: '', yearKey: '', selectedCat: null },
       invest: { accountId: 'ALL', range: '12m', chartType: 'bar', showTable: false },
-      catManageType: 'expense', modal: null, importPreview: null, showArchivedAcc: false,
+      catManageType: 'expense', modal: null, accPicker: null, batchImport: null, importPreview: null, showArchivedAcc: false,
     };
+    function applyTopEntryAccounts(type = ui.entry.type) {
+      if (type === 'transfer') {
+        const fList = getSortedAccountsByFreq('transfer_from'), tList = getSortedAccountsByFreq('transfer_to');
+        if (fList[0]) ui.entry.fromAccountId = fList[0].id;
+        const pickTo = tList.find(a => a.id !== ui.entry.fromAccountId) || fList[1] || fList[0];
+        if (pickTo) ui.entry.toAccountId = pickTo.id;
+      } else {
+        const list = getSortedAccountsByFreq(type === 'income' ? 'income' : 'expense');
+        if (list[0]) ui.entry.accountId = list[0].id;
+      }
+    }
     function ensureEntryCategory() {
       if (ui.entry.type === 'transfer') return;
       const list = state.categories[ui.entry.type] || []; if (!list.length) return;
@@ -1220,10 +1437,10 @@
       if (!ui.report.monthKey) ui.report.monthKey = lm;
       if (!ui.report.quarterKey) ui.report.quarterKey = `${Number(lm.slice(0, 4))}-Q${Math.floor((Number(lm.slice(5, 7)) - 1) / 3) + 1}`;
       if (!ui.report.yearKey) ui.report.yearKey = lm.slice(0, 4);
-      const act = state.accounts.filter(a => !a.archived), a1 = act[0] || state.accounts[0], a2 = act[1] || a1;
+      const act = getSortedAccountsByFreq(ui.entry.type === 'income' ? 'income' : 'expense'), a1 = act[0] || state.accounts[0], a2 = act[1] || a1;
       if (!getAccountById(ui.entry.accountId) && a1) ui.entry.accountId = a1.id;
-      if (!getAccountById(ui.entry.fromAccountId) && a1) ui.entry.fromAccountId = a1.id;
-      if (!getAccountById(ui.entry.toAccountId) && a2) ui.entry.toAccountId = a2.id;
+      if (!getAccountById(ui.entry.fromAccountId)) { const fl = getSortedAccountsByFreq('transfer_from'); ui.entry.fromAccountId = (fl[0] || a1 || {}).id || ''; }
+      if (!getAccountById(ui.entry.toAccountId)) { const tl = getSortedAccountsByFreq('transfer_to'); const t1 = tl.find(a => a.id !== ui.entry.fromAccountId) || a2; ui.entry.toAccountId = (t1 || {}).id || ''; }
       if (!ui.entry.date) ui.entry.date = toDatetimeLocal(nowDateTimeStr());
       ensureEntryCategory();
     }
@@ -1404,8 +1621,9 @@
               <div><div class="hero-stat-lbl">本月结余</div><div class="hero-stat-val mono">${esc(fmtMoney(mSum.net, base, { plus: true }))}</div></div>
             </div>
           </div>
-          <div class="mb10">
-            <button type="button" id="open-entry-btn" class="btn full" style="padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,.22)" onclick="APP.openEntryModal()">＋ 记一笔</button>
+          <div class="row mb10" style="gap:8px">
+            <button type="button" id="open-entry-btn" class="btn" style="flex:3;padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,.22)" onclick="APP.openEntryModal()">＋ 记一笔</button>
+            <button type="button" id="open-batch-btn" class="btn soft" style="flex:1;padding:12px 10px;font-size:13.5px;border-radius:14px" onclick="APP.openBatchImportModal()">📥 批量</button>
           </div>
           <div class="card soft" style="padding:10px 12px">
             <div class="row mb6">
@@ -1758,9 +1976,12 @@
           <div class="sm mb10">JSON 完整备份包含<b>全部明细流水、所有账户及币种、全部自定义收支分类与汇率设置</b>；亦支持随手记 <b>.xlsx</b> 直接导入与 CSV 明细导出。</div>
           <input id="xlsx-file" type="file" accept=".xlsx" style="display:none" onchange="APP.onXlsxSelected(this)" />
           <input id="json-file" type="file" accept=".json" style="display:none" onchange="APP.onJsonSelected(this)" />
+          <div class="mb8">
+            <button type="button" class="btn full sm" onclick="APP.openBatchImportModal()">🤖 批量导入 JSON（增量追加 · 适配 AI 识别）</button>
+          </div>
           <div class="grid2">
             <button type="button" class="btn soft sm" onclick="document.getElementById('xlsx-file').click()">📊 导入随手记 Excel (.xlsx)</button>
-            <button type="button" class="btn ghost sm" onclick="document.getElementById('json-file').click()">📂 导入 JSON 备份</button>
+            <button type="button" class="btn ghost sm" onclick="document.getElementById('json-file').click()">📂 恢复 JSON 备份（覆盖）</button>
             <button type="button" class="btn ghost sm" onclick="APP.exportJson()">💾 导出完整 JSON 备份</button>
             <button type="button" class="btn ghost sm" onclick="APP.exportCsv()">📄 导出 CSV 明细</button>
           </div>
@@ -1797,8 +2018,16 @@
         syncUiDefaults();
         const e = ui.entry, fx = state.fx, balances = computeAccountBalances();
         const entryAccBal = a => (a.group === 'invest' && a.investMode === 'property') ? getPropertyStats(a).equity : (balances[a.id] || 0);
-        const activeAccs = state.accounts.filter(a => !a.archived);
+        const activeAccs = getSortedAccountsByFreq(e.type === 'transfer' ? 'transfer_from' : e.type);
         const selAcc = getAccountById(e.accountId) || activeAccs[0], fromAcc = getAccountById(e.fromAccountId) || activeAccs[0], toAcc = getAccountById(e.toAccountId) || activeAccs[1] || activeAccs[0];
+        const accCardBtn = (acc, field, scene) => {
+          if (!acc) return `<button type="button" class="acc-pick-btn" onclick="APP.openAccountPicker('${field}', '${scene}')"><span class="sm">请选择账户</span><span>▾</span></button>`;
+          const g = GROUP_MAP[acc.group] || { icon: '🏦', label: '账户' }, bal = entryAccBal(acc), c = CURRENCIES[acc.currency] || CURRENCIES.AUD;
+          return `<button type="button" class="acc-pick-btn cur-${acc.currency.toLowerCase()}" onclick="APP.openAccountPicker('${field}', '${scene}')">
+            <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:14px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span></div><div class="xs mt4">${esc(g.label)}</div></div></div>
+            <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono ${bal < -0.004 ? 'tx-exp' : ''}" style="font-size:13.5px">${esc(fmtMoney(bal, acc.currency))}</span><span class="xs" style="font-size:13px">▾</span></div>
+          </button>`;
+        };
         const entryCur = e.type === 'transfer' ? (fromAcc ? fromAcc.currency : 'AUD') : (selAcc ? selAcc.currency : 'AUD');
         const otherCur = entryCur === state.baseCurrency ? (entryCur === 'AUD' ? 'CNY' : 'AUD') : state.baseCurrency;
         const isCross = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
@@ -1819,12 +2048,12 @@
             <div class="seg c3 mb10">${[['expense','支出','exp'],['income','收入','inc'],['transfer','转账','trf']].map(([t,l,cls]) => `<button type="button" class="${e.type === t ? `active ${cls}` : ''}" onclick="APP.setEntryType('${t}')">${l}</button>`).join('')}</div>
             ${e.type === 'transfer' ? `
               <div class="col mb8" style="gap:8px">
-                <div><div class="row-between mb4"><label class="lbl" style="margin:0">转出账户</label><button type="button" class="btn xs ghost" onclick="APP.swapTransferAccounts()">⇄ 互换账户</button></div><select class="sel sm" onchange="APP.setEntryField('fromAccountId', this.value)">${accOpts(activeAccs, e.fromAccountId, a => `${esc(a.name)} [${a.currency}] (${esc(fmtMoney(entryAccBal(a), a.currency))})`)}</select></div>
-                ${fld('转入账户', `<select class="sel sm" onchange="APP.setEntryField('toAccountId', this.value)">${accOpts(activeAccs, e.toAccountId, a => `${esc(a.name)} [${a.currency}] (${esc(fmtMoney(entryAccBal(a), a.currency))})`)}</select>`)}
+                <div><div class="row-between mb4"><label class="lbl" style="margin:0">转出账户</label><button type="button" class="btn xs ghost" onclick="APP.swapTransferAccounts()">⇄ 互换账户</button></div>${accCardBtn(fromAcc, 'fromAccountId', 'transfer_from')}</div>
+                <div><label class="lbl">转入账户</label>${accCardBtn(toAcc, 'toAccountId', 'transfer_to')}</div>
               </div>` : `
               <div class="mb8">
-                <div class="row-between mb4"><label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}</label><span class="pill ${entryCur.toLowerCase()}">${CURRENCIES[entryCur].flag} ${entryCur} · ${CURRENCIES[entryCur].label}</span></div>
-                <select id="entry-acc" class="sel" onchange="APP.setEntryField('accountId', this.value)">${accOpts(activeAccs, e.accountId, a => `${esc(a.name)} [${a.currency}] · 余额 ${esc(fmtMoney(entryAccBal(a), a.currency))}`)}</select>
+                <div class="row-between mb4"><label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}</label><span class="xs">按近期高频智能排序 · 点击切换</span></div>
+                ${accCardBtn(selAcc, 'accountId', e.type)}
               </div>`}
             <div class="amt-box mb8">
               <span class="amt-sym ${e.type === 'expense' ? 'tx-exp' : (e.type === 'income' ? 'tx-inc' : 'tx-trf')}">${CURRENCIES[entryCur].symbol}</span>
@@ -2095,6 +2324,111 @@
           </div>`,
         };
       },
+      batchImport() {
+        const bi = ui.batchImport || (ui.batchImport = { step: 'input', rawText: '', showPrompt: false, rows: [] });
+        if (bi.step === 'input') {
+          const promptTxt = bi.showPrompt ? buildAiBatchPrompt() : '';
+          return {
+            title: '🤖 批量导入 JSON（增量追加）',
+            body: `<div class="col" style="gap:10px">
+              <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 把小票/账单截图发给 AI 生成 JSON 后，<b>直接粘贴文本或上传 .json 文件</b>，即可在预览中逐条检查、修改并<b>增量追加</b>（绝不覆盖已有账本）。</div>
+              <input id="batch-json-file" type="file" accept=".json,.txt,application/json" style="display:none" onchange="APP.onBatchJsonFile(this)" />
+              <div class="row wrap" style="gap:6px">
+                <button type="button" class="btn xs soft" onclick="APP.copyAiBatchPrompt()">✨ 复制 AI 提示词</button>
+                <button type="button" class="btn xs ghost" onclick="APP.toggleBatchPromptPreview()">${bi.showPrompt ? '收起提示词' : '👁️ 查看提示词'}</button>
+                <button type="button" class="btn xs ghost" onclick="document.getElementById('batch-json-file').click()">📂 上传 .json 文件</button>
+              </div>
+              ${bi.showPrompt ? `<div class="card soft" style="padding:8px 10px;margin:0"><div class="xs b mb4">已按你当前的账户与分类自动生成（可发给 ChatGPT / Gemini + 账单截图）：</div><textarea readonly rows="6" class="inp sm mono" style="font-size:11px;background:#fff" onclick="this.select()">${esc(promptTxt)}</textarea></div>` : ''}
+              ${fld('粘贴 JSON 内容（自动去除 ```json 代码块与多余说明文字）', `<textarea id="batch-raw-inp" rows="7" class="inp sm mono" placeholder='[{"type":"expense","date":"2026-12-27 12:30","amount":45.8,"account":"储蓄账户","cat1":"食品酒水","cat2":"早午晚餐","note":"Coles"}]' oninput="APP.onBatchRawInput(this.value)">${esc(bi.rawText || '')}</textarea>`)}
+              <div class="row mt4">
+                <button type="button" class="btn ghost" style="flex:1" onclick="APP.clearBatchInput()">清空</button>
+                <button type="button" class="btn" style="flex:2" onclick="APP.parseBatchJson()">🔍 解析并预览</button>
+              </div>
+            </div>`,
+          };
+        }
+        const rows = bi.rows || [];
+        validateBatchRows(rows);
+        const readyCount = rows.filter(r => r.selected && !r.error).length;
+        const dupCount = rows.filter(r => r.isDup).length;
+        const errCount = rows.filter(r => r.error).length;
+        const expAccs = getSortedAccountsByFreq('expense'), incAccs = getSortedAccountsByFreq('income'), trfF = getSortedAccountsByFreq('transfer_from'), trfT = getSortedAccountsByFreq('transfer_to');
+        const fmtOpt = a => `${(GROUP_MAP[a.group] || {}).icon || ''} ${esc(a.name)} [${a.currency}]`;
+        return {
+          title: `📋 导入预览 · 共 ${rows.length} 条`,
+          body: `<div class="col" style="gap:8px">
+            <div class="card soft" style="padding:9px 11px;margin:0;font-size:12px">
+              <div class="row-between wrap" style="gap:4px">
+                <span>已选 <b class="tx-inc">${readyCount}</b> / ${rows.length} 条${dupCount ? ` · <span class="b" style="color:var(--amber-tx)">疑似重复 ${dupCount}</span>` : ''}${errCount ? ` · <span class="b tx-exp">待修正 ${errCount}</span>` : ''}</span>
+                <button type="button" class="btn xs ghost" onclick="APP.backToBatchInput()">← 修改 JSON</button>
+              </div>
+              <div class="row wrap mt6" style="gap:5px">
+                <button type="button" class="btn xs ghost" onclick="APP.batchSelectAll(true)">☑️ 全选有效</button>
+                ${dupCount ? `<button type="button" class="btn xs ghost" onclick="APP.batchSkipDups()">🚫 取消重复</button>` : ''}
+                <button type="button" class="btn xs soft" onclick="APP.addBatchRow()">＋ 手动加一条</button>
+              </div>
+            </div>
+            ${!rows.length ? '<div class="empty sm">暂无待导入记录，点上方「＋ 手动加一条」或返回粘贴 JSON</div>' : rows.map((r, idx) => {
+              const isTrf = r.type === 'transfer', fA = getAccountById(r.fromAccountId), tA = getAccountById(r.toAccountId), acc = getAccountById(r.accountId);
+              const isCross = isTrf && fA && tA && fA.currency !== tA.currency;
+              const ico = isTrf ? '🔄' : getSubCatIcon(r.type, r.cat1, r.cat2);
+              const titleTxt = isTrf ? `${fA ? fA.name : '未选转出'} → ${tA ? tA.name : '未选转入'}` : (r.cat2 || r.cat1 || '未分类');
+              const amtTxt = isTrf ? `${fmtMoney(r.amount, r.currency)}${isCross ? ` → ${fmtMoney(r.toAmount, r.toCurrency)}` : ''}` : `${r.type === 'income' ? '+' : '-'}${fmtMoney(r.amount, r.currency)}`;
+              const cls = r.error ? 'err' : (r.isDup || (r.warnings && r.warnings.length) ? 'warn' : (!r.selected ? 'muted' : ''));
+              const cats = isTrf ? [] : (state.categories[r.type] || []);
+              const curC1 = cats.find(c => c.name === r.cat1) || cats[0];
+              const subList = (curC1 && curC1.children) || [];
+              const accList = r.type === 'income' ? incAccs : expAccs;
+              return `<div class="batch-row ${cls}">
+                <div class="row" style="align-items:flex-start;gap:8px">
+                  <input type="checkbox" style="margin-top:4px;width:16px;height:16px;flex-shrink:0" ${r.selected && !r.error ? 'checked' : ''} ${r.error ? 'disabled' : ''} onchange="APP.toggleBatchRow(${idx})" />
+                  <div class="flex1" style="cursor:pointer" onclick="APP.toggleBatchRowEdit(${idx})">
+                    <div class="row wrap" style="gap:4px">
+                      <span class="b" style="font-size:13px">${esc(ico)} ${esc(titleTxt)}</span>
+                      ${!isTrf && acc ? `<span class="pill ${acc.currency.toLowerCase()}">${esc(acc.name)} · ${acc.currency}</span>` : ''}
+                      ${isTrf ? '<span class="pill trf">转账</span>' : ''}
+                      ${r.isDup ? '<span class="pill" style="background:var(--amber-bg);color:var(--amber-tx);border-color:var(--amber-bd)">⚠️ 疑似重复</span>' : ''}
+                      ${r.error ? `<span class="pill exp">❌ ${esc(r.error)}</span>` : ''}
+                    </div>
+                    <div class="xs mt4">${esc(r.date.slice(0, 16))}${!isTrf && r.cat1 ? ` · ${esc(r.cat1)}` : ''}${r.note ? ` · ${esc(r.note)}` : ''}</div>
+                    ${!r.error && r.warnings && r.warnings.length ? `<div class="xs mt4" style="color:var(--amber-tx)">💡 ${esc(r.warnings.join('；'))}</div>` : ''}
+                  </div>
+                  <div class="row" style="gap:6px;flex-shrink:0">
+                    <span class="b mono ${isTrf ? 'tx-trf' : (r.type === 'income' ? 'tx-inc' : 'tx-exp')}" style="font-size:13px">${esc(amtTxt)}</span>
+                    <button type="button" class="btn xs ghost" onclick="APP.toggleBatchRowEdit(${idx})">${r.expanded ? '收起' : '✏️'}</button>
+                  </div>
+                </div>
+                ${r.expanded ? `<div class="batch-edit">
+                  <div class="seg c3">${[['expense','支出','exp'],['income','收入','inc'],['transfer','转账','trf']].map(([t, l, c]) => `<button type="button" style="padding:5px 4px;font-size:12px" class="${r.type === t ? `active ${c}` : ''}" onclick="APP.updateBatchRow(${idx}, 'type', '${t}')">${l}</button>`).join('')}</div>
+                  <div class="grid2">
+                    ${fld(`金额 (${r.currency})`, `<input type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" value="${r.amount || ''}" oninput="APP.updateBatchRow(${idx}, 'amount', this.value, true)" onchange="APP.updateBatchRow(${idx}, 'amount', this.value)" />`)}
+                    ${fld('时间', `<input type="datetime-local" class="inp sm" value="${esc(toDatetimeLocal(r.date))}" onchange="APP.updateBatchRow(${idx}, 'date', this.value)" />`)}
+                  </div>
+                  ${isTrf ? `
+                    <div class="grid2">
+                      ${fld('转出账户', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'fromAccountId', this.value)"><option value="">— 请选择 —</option>${accOpts(trfF, r.fromAccountId, fmtOpt)}</select>`)}
+                      ${fld('转入账户', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'toAccountId', this.value)"><option value="">— 请选择 —</option>${accOpts(trfT, r.toAccountId, fmtOpt)}</select>`)}
+                    </div>
+                    ${isCross ? fld(`转入实收 (${tA.currency})`, `<input type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" value="${r.toAmount || ''}" oninput="APP.updateBatchRow(${idx}, 'toAmount', this.value, true)" onchange="APP.updateBatchRow(${idx}, 'toAmount', this.value)" />`) : ''}
+                  ` : `
+                    ${fld('账户（自动决定币种）', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'accountId', this.value)"><option value="">— 请选择账户 —</option>${accOpts(accList, r.accountId, fmtOpt)}</select>`)}
+                    <div class="grid2">
+                      ${fld('一级分类', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'cat1', this.value)">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === r.cat1 ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select>`)}
+                      ${fld('二级分类', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'cat2', this.value)">${subList.map(s => `<option value="${esc(s)}" ${s === r.cat2 ? 'selected' : ''}>${esc(getSubCatIcon(r.type, r.cat1, s))} ${esc(s)}</option>`).join('')}${r.cat2 && !subList.includes(r.cat2) ? `<option value="${esc(r.cat2)}" selected>${esc(r.cat2)}</option>` : ''}</select>`)}
+                    </div>
+                  `}
+                  ${fld('备注', `<input type="text" class="inp sm" placeholder="商户 / 说明..." value="${esc(r.note || '')}" oninput="APP.updateBatchRow(${idx}, 'note', this.value, true)" onchange="APP.updateBatchRow(${idx}, 'note', this.value)" />`)}
+                  <div class="row-between">
+                    <button type="button" class="btn xs danger" onclick="APP.removeBatchRow(${idx})">🗑️ 删除此条</button>
+                    <button type="button" class="btn xs soft" onclick="APP.toggleBatchRowEdit(${idx})">✅ 完成编辑</button>
+                  </div>
+                </div>` : ''}
+              </div>`;
+            }).join('')}
+            <button type="button" id="batch-commit-btn" class="btn full mt4" ${!readyCount ? 'style="opacity:.55"' : ''} onclick="APP.commitBatchImport()">✅ 确认增量导入（${readyCount} 条）</button>
+          </div>`,
+        };
+      },
       importPreview() {
         const p = ui.importPreview; if (!p) return null;
         return {
@@ -2105,12 +2439,50 @@
         };
       },
     };
+    function renderAccountPickerSheet() {
+      const pk = ui.accPicker; if (!pk) return '';
+      const balances = computeAccountBalances();
+      const entryAccBal = a => (a.group === 'invest' && a.investMode === 'property') ? getPropertyStats(a).equity : (balances[a.id] || 0);
+      const { list } = getAccountFreqMeta(pk.scene);
+      const curSelId = ui.entry[pk.field] || '', q = (pk.q || '').trim().toLowerCase();
+      const titleMap = { expense: '选择支出账户', income: '选择收入账户', transfer_from: '选择转出账户', transfer_to: '选择转入账户' };
+      const filtered = list.filter(({ acc }) => (pk.cur === 'ALL' || acc.currency === pk.cur) && (!q || acc.name.toLowerCase().includes(q) || (GROUP_MAP[acc.group]?.label || '').includes(q)));
+      const rowHtml = ({ acc, sceneScore }, idx) => {
+        const g = GROUP_MAP[acc.group] || { icon: '🏦', label: '账户' }, bal = entryAccBal(acc), c = CURRENCIES[acc.currency] || CURRENCIES.AUD, isSel = acc.id === curSelId;
+        const hotBadge = (!pk.grouped && idx < 3 && sceneScore > 0.05) ? '<span class="pill inc">常用</span>' : '';
+        return `<button type="button" class="acc-pick-row cur-${acc.currency.toLowerCase()} ${isSel ? 'selected' : ''}" onclick="APP.pickAccountFromSheet('${esc(acc.id)}')">
+          <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:13.5px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span>${hotBadge}</div><div class="xs mt4">${esc(g.label)}</div></div></div>
+          <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono ${bal < -0.004 ? 'tx-exp' : ''}" style="font-size:13px">${esc(fmtMoney(bal, acc.currency))}</span>${isSel ? '<span class="b tx-inc">✓</span>' : ''}</div>
+        </button>`;
+      };
+      let listHtml = '';
+      if (!filtered.length) listHtml = '<div class="empty sm">没有匹配的账户</div>';
+      else if (pk.grouped) {
+        listHtml = ACCOUNT_GROUPS.map(g => {
+          const items = filtered.filter(x => x.acc.group === g.id);
+          return !items.length ? '' : `<div class="xs b mb6 mt8">${g.icon} ${esc(g.label)} (${items.length})</div>${items.map((x, i) => rowHtml(x, i)).join('')}`;
+        }).join('');
+      } else {
+        listHtml = filtered.map((x, i) => rowHtml(x, i)).join('');
+      }
+      return `<div id="acc-picker-sheet" class="modal-bg" style="z-index:220" onclick="if(event.target===this)APP.closeAccountPicker()"><div class="modal" style="max-height:82vh">
+        <div class="modal-hdr"><span>${titleMap[pk.scene] || '选择账户'}</span><button type="button" class="icon-btn" onclick="APP.closeAccountPicker()">✕</button></div>
+        <div class="modal-body" style="padding-top:10px">
+          <div class="row-between mb8 wrap" style="gap:6px">
+            <div class="row" style="gap:4px;flex-wrap:wrap">${[['ALL','全部'],['AUD','🇦🇺 AUD'],['CNY','🇨🇳 CNY'],['USD','🇺🇸 USD']].map(([k, l]) => `<button type="button" class="btn xs ${pk.cur === k ? '' : 'ghost'}" onclick="APP.setAccPickerFilter('cur', '${k}')">${l}</button>`).join('')}</div>
+            <button type="button" class="btn xs soft" onclick="APP.toggleAccPickerGrouped()">${pk.grouped ? '📂 按分类' : '🔥 高频优先'}</button>
+          </div>
+          ${list.length > 5 ? `<input id="acc-pick-q" type="search" class="inp sm mb8" placeholder="🔍 搜索账户名称..." value="${esc(pk.q || '')}" oninput="APP.setAccPickerFilter('q', this.value)" />` : ''}
+          <div>${listHtml}</div>
+        </div>
+      </div></div>`;
+    }
     function renderModal() {
       const root = $('modal-root');
-      if (!ui.modal) { root.innerHTML = ''; return; }
+      if (!ui.modal) { ui.accPicker = null; root.innerHTML = ''; return; }
       const built = MODAL_BUILDERS[ui.modal.type] && MODAL_BUILDERS[ui.modal.type](ui.modal.data || {});
-      if (!built) { ui.modal = null; root.innerHTML = ''; return; }
-      root.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)APP.closeModal()"><div class="modal"><div class="modal-hdr"><span>${built.title}</span><button type="button" class="icon-btn" onclick="APP.closeModal()">✕</button></div><div class="modal-body">${built.body}</div></div></div>`;
+      if (!built) { ui.modal = null; ui.accPicker = null; root.innerHTML = ''; return; }
+      root.innerHTML = `<div class="modal-bg" onclick="if(event.target===this)APP.closeModal()"><div class="modal"><div class="modal-hdr"><span>${built.title}</span><button type="button" class="icon-btn" onclick="APP.closeModal()">✕</button></div><div class="modal-body">${built.body}</div></div></div>${renderAccountPickerSheet()}`;
     }
 
     // 11. RENDER & TOAST
@@ -2227,13 +2599,18 @@
     window.APP = {
       setTab(tab) { if (tab === 'home' && (ui.filter.detailMode || ui.filter.reportDrill)) ui.filter = defaultFilter(); ui.tab = tab; render(); },
       openModal(type, data = {}) { ui.modal = { type, data }; renderModal(); },
-      closeModal() { ui.modal = null; renderModal(); },
+      closeModal() { ui.modal = null; ui.accPicker = null; renderModal(); },
       toggleBaseCurrency() { state.baseCurrency = CURRENCY_CODES[(CURRENCY_CODES.indexOf(state.baseCurrency) + 1) % CURRENCY_CODES.length]; stampMeta('settingsUpdatedAt'); commit(`已切换主显示币种为 ${state.baseCurrency}`, false); },
       setBaseCurrency(cur) { state.baseCurrency = normCurrency(cur); stampMeta('settingsUpdatedAt'); commit('', false); },
       shiftHomeMonth(delta) { ui.homeMonth = shiftMonth(ui.homeMonth, delta); ui.filter.reportDrill = null; ui.showAllMonthTx = false; render(); },
 
-      openEntryModal(type) { if (type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; } ui.entry.date = toDatetimeLocal(nowDateTimeStr()); syncUiDefaults(); this.openModal('entry'); },
-      setEntryType(type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; ensureEntryCategory(); renderModal(); },
+      openEntryModal(type) { if (type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; } ui.entry.date = toDatetimeLocal(nowDateTimeStr()); ui.accPicker = null; applyTopEntryAccounts(ui.entry.type); syncUiDefaults(); this.openModal('entry'); },
+      setEntryType(type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; ui.accPicker = null; applyTopEntryAccounts(type); ensureEntryCategory(); renderModal(); },
+      openAccountPicker(field, scene) { ui.accPicker = { field, scene, cur: 'ALL', q: '', grouped: false }; renderModal(); },
+      closeAccountPicker() { ui.accPicker = null; renderModal(); },
+      pickAccountFromSheet(accId) { if (!ui.accPicker) return; const f = ui.accPicker.field; ui.accPicker = null; this.setEntryField(f, accId); },
+      setAccPickerFilter(k, v) { if (!ui.accPicker) return; ui.accPicker[k] = v; renderModal(); if (k === 'q' && $('acc-pick-q')) { $('acc-pick-q').focus(); $('acc-pick-q').setSelectionRange(v.length, v.length); } },
+      toggleAccPickerGrouped() { if (!ui.accPicker) return; ui.accPicker.grouped = !ui.accPicker.grouped; renderModal(); },
       setEntryField(field, val, silent = false) { ui.entry[field] = val; if (!silent) { if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) this.recalcCrossToAmount(); renderModal(); } },
       recalcCrossToAmount() {
         const fA = getAccountById(ui.entry.fromAccountId), tA = getAccountById(ui.entry.toAccountId), amt = parseFloat(ui.entry.amount);
@@ -2688,6 +3065,154 @@
       gistPull() { const tk = ($('g-tk').value || '').trim(); if (tk) setGhAuth({ token: tk }); pullGist(); },
       clearGistId() { setGhAuth({ id: '', remoteUpdated: '' }); renderModal(); showToast('已清除 Gist ID'); },
 
+      openBatchImportModal() {
+        ui.batchImport = { step: 'input', rawText: '', showPrompt: false, rows: [] };
+        this.openModal('batchImport');
+      },
+      onBatchRawInput(val) { if (ui.batchImport) ui.batchImport.rawText = val; },
+      clearBatchInput() { if (ui.batchImport) { ui.batchImport.rawText = ''; renderModal(); } },
+      toggleBatchPromptPreview() { if (ui.batchImport) { ui.batchImport.showPrompt = !ui.batchImport.showPrompt; renderModal(); } },
+      async copyAiBatchPrompt() {
+        const text = buildAiBatchPrompt();
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); showToast('✅ 已复制 AI 提示词，直接发给 AI + 截图即可', 'ok'); return; }
+        } catch (e) {}
+        if (ui.batchImport) { ui.batchImport.showPrompt = true; renderModal(); }
+        showToast('已展开提示词，请全选复制');
+      },
+      async onBatchJsonFile(input) {
+        const file = input.files && input.files[0]; input.value = ''; if (!file) return;
+        try {
+          const text = await file.text();
+          if (!ui.batchImport) ui.batchImport = { step: 'input', rawText: '', showPrompt: false, rows: [] };
+          ui.batchImport.rawText = text;
+          if ($('batch-raw-inp')) $('batch-raw-inp').value = text;
+          this.parseBatchJson();
+        } catch (e) { showToast('文件读取失败: ' + e.message, 'err'); }
+      },
+      parseBatchJson() {
+        if (!ui.batchImport) return;
+        const domVal = $('batch-raw-inp') ? $('batch-raw-inp').value : '';
+        const raw = (domVal.trim() ? domVal : ui.batchImport.rawText) || '';
+        ui.batchImport.rawText = raw;
+        try {
+          ui.batchImport.rows = parseBatchJsonTransactions(raw);
+          ui.batchImport.step = 'preview';
+          renderModal();
+        } catch (e) { showToast(e.message || 'JSON 解析失败', 'err'); }
+      },
+      backToBatchInput() { if (ui.batchImport) { ui.batchImport.step = 'input'; renderModal(); } },
+      toggleBatchRow(idx) {
+        const r = ui.batchImport && ui.batchImport.rows && ui.batchImport.rows[idx];
+        if (!r || r.error) return;
+        r.selected = !r.selected; renderModal();
+      },
+      toggleBatchRowEdit(idx) {
+        const r = ui.batchImport && ui.batchImport.rows && ui.batchImport.rows[idx];
+        if (!r) return;
+        r.expanded = !r.expanded; renderModal();
+      },
+      batchSelectAll(sel) {
+        if (!ui.batchImport || !ui.batchImport.rows) return;
+        validateBatchRows(ui.batchImport.rows);
+        ui.batchImport.rows.forEach(r => { r.selected = sel && !r.error; });
+        renderModal();
+      },
+      batchSkipDups() {
+        if (!ui.batchImport || !ui.batchImport.rows) return;
+        validateBatchRows(ui.batchImport.rows);
+        ui.batchImport.rows.forEach(r => { if (r.isDup) r.selected = false; });
+        renderModal();
+      },
+      addBatchRow() {
+        if (!ui.batchImport) return;
+        const topAcc = getSortedAccountsByFreq('expense')[0];
+        const c1 = (state.categories.expense || [])[0];
+        const row = { _id: Date.now(), selected: true, expanded: true, type: 'expense', date: nowDateTimeStr(), amount: 0, accountId: topAcc ? topAcc.id : '', fromAccountId: '', toAccountId: '', toAmount: 0, currency: topAcc ? topAcc.currency : state.baseCurrency, toCurrency: '', cat1: c1 ? c1.name : '其他杂项', cat2: (c1 && c1.children && c1.children[0]) || '', note: '', rawAccount: '', warnings: [], error: '', isDup: false };
+        ui.batchImport.rows.unshift(row);
+        validateBatchRows(ui.batchImport.rows);
+        renderModal();
+      },
+      removeBatchRow(idx) {
+        if (!ui.batchImport || !ui.batchImport.rows) return;
+        ui.batchImport.rows.splice(idx, 1);
+        validateBatchRows(ui.batchImport.rows);
+        renderModal();
+      },
+      updateBatchRow(idx, field, val, silent = false) {
+        const rows = ui.batchImport && ui.batchImport.rows, r = rows && rows[idx];
+        if (!r) return;
+        const wasErr = Boolean(r.error);
+        if (field === 'type') {
+          r.type = val;
+          if (val === 'transfer') {
+            const fl = getSortedAccountsByFreq('transfer_from'), tl = getSortedAccountsByFreq('transfer_to');
+            r.fromAccountId = r.fromAccountId || r.accountId || (fl[0] ? fl[0].id : '');
+            const tPick = tl.find(a => a.id !== r.fromAccountId) || fl[1] || fl[0];
+            r.toAccountId = (r.toAccountId && r.toAccountId !== r.fromAccountId) ? r.toAccountId : (tPick ? tPick.id : '');
+            r.cat1 = ''; r.cat2 = '';
+          } else {
+            const al = getSortedAccountsByFreq(val);
+            r.accountId = r.accountId || r.fromAccountId || (al[0] ? al[0].id : '');
+            const c1 = (state.categories[val] || [])[0];
+            r.cat1 = c1 ? c1.name : ''; r.cat2 = (c1 && c1.children && c1.children[0]) || '';
+          }
+        } else if (field === 'date') {
+          r.date = fromDatetimeLocal(val);
+          r.warnings = (r.warnings || []).filter(w => !w.includes('日期'));
+        } else if (field === 'amount') {
+          r.amount = Math.max(0, round2(parseFloat(val) || 0));
+          if (r.type === 'transfer') {
+            const fA = getAccountById(r.fromAccountId), tA = getAccountById(r.toAccountId);
+            if (fA && tA) r.toAmount = fA.currency === tA.currency ? r.amount : round2(convertAmount(r.amount, fA.currency, tA.currency, state.fx));
+          }
+        } else if (field === 'toAmount') {
+          r.toAmount = Math.max(0, round2(parseFloat(val) || 0));
+        } else if (field === 'cat1') {
+          r.cat1 = val;
+          const c = (state.categories[r.type] || []).find(x => x.name === val);
+          r.cat2 = (c && c.children && c.children[0]) || '';
+          r.warnings = (r.warnings || []).filter(w => !w.includes('分类'));
+        } else if (field === 'fromAccountId' || field === 'toAccountId') {
+          r[field] = val;
+          const fA = getAccountById(r.fromAccountId), tA = getAccountById(r.toAccountId);
+          if (fA && tA && r.amount > 0) r.toAmount = fA.currency === tA.currency ? r.amount : round2(convertAmount(r.amount, fA.currency, tA.currency, state.fx));
+        } else {
+          r[field] = field === 'note' ? String(val || '') : val;
+        }
+        validateBatchRows(rows);
+        if (wasErr && !r.error && !r.isDup) r.selected = true;
+        if (silent) {
+          const btn = $('batch-commit-btn');
+          if (btn) btn.textContent = `✅ 确认增量导入（${rows.filter(x => x.selected && !x.error).length} 条）`;
+        } else renderModal();
+      },
+      commitBatchImport() {
+        const rows = ui.batchImport && ui.batchImport.rows;
+        if (!rows || !rows.length) return showToast('没有可导入的记录', 'err');
+        validateBatchRows(rows);
+        const picks = rows.filter(r => r.selected && !r.error);
+        if (!picks.length) return showToast('请至少勾选一条有效记录', 'err');
+        let latestM = '';
+        picks.forEach(r => {
+          const m = monthOnly(r.date); if (m > latestM) latestM = m;
+          const note = (r.note || '').trim();
+          if (r.type === 'transfer') {
+            const fA = getAccountById(r.fromAccountId), tA = getAccountById(r.toAccountId);
+            const isCross = fA.currency !== tA.currency;
+            const toAmt = isCross ? round2(Number(r.toAmount) || convertAmount(r.amount, fA.currency, tA.currency, state.fx)) : round2(r.amount);
+            pushTx({ type: 'transfer', date: r.date, fromAccountId: fA.id, toAccountId: tA.id, currency: fA.currency, amount: round2(r.amount), toCurrency: tA.currency, toAmount: toAmt, fxRate: isCross ? round4(toAmt / r.amount) : undefined, note });
+          } else {
+            const acc = getAccountById(r.accountId);
+            pushTx({ type: r.type, date: r.date, cat1: r.cat1 || (r.type === 'income' ? '其他收入' : '其他杂项'), cat2: r.cat2 || '', accountId: acc.id, currency: acc.currency, amount: round2(r.amount), note });
+          }
+        });
+        state.transactions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        ui.batchImport = null;
+        if (latestM) ui.homeMonth = latestM;
+        ui.tab = 'home'; ui.filter = defaultFilter();
+        commit(`✅ 成功增量导入 ${picks.length} 条流水`);
+      },
       async onXlsxSelected(input) {
         const file = input.files && input.files[0]; input.value = ''; if (!file) return;
         try { showToast('正在解析随手记 Excel...'); ui.importPreview = await parseSuishoujiXlsx(await file.arrayBuffer(), state.fx); this.openModal('importPreview'); }

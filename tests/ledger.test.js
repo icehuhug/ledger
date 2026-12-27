@@ -710,8 +710,9 @@ test('16. Property investment: 4-field cost vs equity P/L, mortgage repayment, v
     assert.equal(T.computeAccountBalances()[prop.id], 2204000, 'Underlying property balance updates to 2,204,000 (估值 - 房贷)');
     assert.ok(T.state.transactions.some(t => t.type === 'valuation' && t.accountId === prop.id && t.amount === 100000));
 
-    // Entry modal account selector also shows updated property balance (¥2,204,000.00)!
+    // Entry modal visual account picker shows updated property balance (¥2,204,000.00)!
     APP.openEntryModal();
+    APP.openAccountPicker('accountId', 'expense');
     assert.ok(document.getElementById('modal-root').textContent.includes('¥2,204,000.00'));
     APP.closeModal();
 
@@ -1267,6 +1268,136 @@ test('25. Non-investment income (e.g. RSU salary/bonus) into brokerage counts as
     assert.equal(yD.realized, 300);
     assert.equal(yD.pl, 300);
     assert.equal(yD.plPct, 3);
+  } finally {
+    app.close();
+  }
+});
+
+test('26. 30-day decay frequency account ranking & visual account picker sheet', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    T.state.accounts = [
+      { id: 'a_old', name: '老银行卡', currency: 'AUD', group: 'bank', icon: '🏦', archived: false, order: 0 },
+      { id: 'a_new', name: '主力信用卡', currency: 'AUD', group: 'credit', icon: '💳', archived: false, order: 1 },
+      { id: 'a_sal', name: '工资卡', currency: 'CNY', group: 'bank', icon: '🏦', archived: false, order: 2 },
+      { id: 'a_inv', name: '美股账户', currency: 'USD', group: 'invest', investMode: 'holdings', icon: '📈', archived: false, order: 3 },
+    ];
+    // 10 old expenses a year ago on a_old (heavily decayed) vs 3 recent expenses on a_new
+    const txs = [];
+    for (let i = 1; i <= 10; i++) {
+      txs.push({ id: `old_${i}`, type: 'expense', date: `2025-11-${String(i).padStart(2, '0')} 12:00:00`, cat1: '食品酒水', cat2: '早午晚餐', accountId: 'a_old', currency: 'AUD', amount: 20, note: '' });
+    }
+    for (let i = 24; i <= 26; i++) {
+      txs.push({ id: `new_${i}`, type: 'expense', date: `2026-12-${i} 12:00:00`, cat1: '食品酒水', cat2: '早午晚餐', accountId: 'a_new', currency: 'AUD', amount: 50, note: '' });
+    }
+    // Recent income on a_sal, recent transfer a_sal -> a_inv
+    txs.push(
+      { id: 'inc_1', type: 'income', date: '2026-12-25 09:00:00', cat1: '职业收入', cat2: '工资收入', accountId: 'a_sal', currency: 'CNY', amount: 30000, note: '' },
+      { id: 'trf_1', type: 'transfer', date: '2026-12-26 10:00:00', fromAccountId: 'a_sal', toAccountId: 'a_inv', currency: 'CNY', amount: 7000, toCurrency: 'USD', toAmount: 1000, note: '' },
+    );
+    T.state.transactions = txs;
+    const refMs = Date.UTC(2026, 11, 27);
+
+    // Scene-specific ranking
+    assert.equal(T.getSortedAccountsByFreq('expense', txs, refMs)[0].id, 'a_new', 'Recent frequent card beats stale high-count old card');
+    assert.equal(T.getSortedAccountsByFreq('income', txs, refMs)[0].id, 'a_sal', 'Income scene ranks salary card #1');
+    assert.equal(T.getSortedAccountsByFreq('transfer_from', txs, refMs)[0].id, 'a_sal');
+    assert.equal(T.getSortedAccountsByFreq('transfer_to', txs, refMs)[0].id, 'a_inv');
+
+    // Opening entry modal & switching type auto-selects #1 account for each scene
+    APP.openEntryModal('expense');
+    assert.equal(T.ui.entry.accountId, 'a_new');
+    APP.setEntryType('income');
+    assert.equal(T.ui.entry.accountId, 'a_sal');
+    APP.setEntryType('transfer');
+    assert.equal(T.ui.entry.fromAccountId, 'a_sal');
+    assert.equal(T.ui.entry.toAccountId, 'a_inv');
+
+    // Visual picker preserves draft amount/note, supports currency filter & grouped toggle
+    APP.setEntryType('expense');
+    APP.onEntryAmountInput('88.5');
+    APP.setEntryField('note', '保留草稿', true);
+    APP.openAccountPicker('accountId', 'expense');
+    assert.ok(document.getElementById('acc-picker-sheet').textContent.includes('选择支出账户'));
+    APP.setAccPickerFilter('cur', 'USD');
+    assert.ok(document.getElementById('acc-picker-sheet').textContent.includes('美股账户'));
+    assert.ok(!document.getElementById('acc-picker-sheet').textContent.includes('主力信用卡'));
+    APP.toggleAccPickerGrouped();
+    assert.ok(document.getElementById('acc-picker-sheet').textContent.includes('投资理财'));
+    APP.pickAccountFromSheet('a_inv');
+    assert.equal(T.ui.entry.accountId, 'a_inv');
+    assert.equal(T.ui.entry.amount, '88.5', 'Picking account preserves draft amount');
+    assert.equal(T.ui.entry.note, '保留草稿', 'Picking account preserves draft note');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('27. Batch incremental JSON import: forgiving AI parser, dup check, inline edit, and append-only commit', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, document } = app;
+    const audAcc = T.state.accounts[0]; // 日常澳元卡 AUD
+    const cnyAcc = T.state.accounts[1]; // 人民币储蓄卡 CNY
+    T.state.fx.audToCny = 5.0;
+
+    // Existing transaction to test incremental append & duplicate detection
+    T.state.transactions = [
+      { id: 'orig_1', type: 'expense', date: '2026-12-26 12:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: audAcc.id, currency: 'AUD', amount: 45.8, note: 'Coles' },
+    ];
+
+    // 1. AI prompt generator includes user's real accounts and categories
+    const prompt = T.buildAiBatchPrompt();
+    assert.ok(prompt.includes(audAcc.name) && prompt.includes(cnyAcc.name));
+    assert.ok(prompt.includes('早午晚餐') && prompt.includes('工资收入'));
+
+    // 2. Forgiving parser handles markdown fence + prose + currency symbols + cat2-only + unmatched account + cross-currency transfer + duplicate
+    const aiReply = `好的，帮你识别出以下 4 笔账单：\n\`\`\`json\n[
+      {"type":"expense","date":"2026-12-26 12:05","amount":"A$45.80","account":"日常澳元卡","cat2":"买菜做饭","note":"Coles 重复"},
+      {"type":"expense","date":"2026/12/27 13:20","amount":"¥38.5","account":"人民币储蓄卡","cat2":"早午晚餐","note":"拉面"},
+      {"type":"income","date":"2026-12-27","amount":200,"account":"不存在的卡","cat1":"职业收入","cat2":"奖金收入","note":"补贴"},
+      {"type":"transfer","date":"2026-12-27 15:00","amount":100,"fromAccount":"日常澳元卡","toAccount":"人民币储蓄卡","note":"换汇"}
+    ]\n\`\`\`\n希望有帮助！`;
+
+    APP.openBatchImportModal();
+    APP.onBatchRawInput(aiReply);
+    APP.parseBatchJson();
+    const rows = T.ui.batchImport.rows;
+    assert.equal(rows.length, 4);
+    assert.equal(rows[0].isDup, true, 'Duplicate tx detected');
+    assert.equal(rows[0].selected, false, 'Duplicate tx unchecked by default');
+    assert.equal(rows[1].cat1, '食品酒水', 'Auto-resolved cat1 from cat2');
+    assert.equal(rows[1].amount, 38.5);
+    assert.equal(rows[1].selected, true);
+    assert.ok(rows[2].error.includes('不存在的卡'), 'Unmatched account flagged with error');
+    assert.equal(rows[2].expanded, true, 'Errored row auto-expanded for quick inline fix');
+    assert.equal(rows[2].selected, false);
+    assert.equal(rows[3].type, 'transfer');
+    assert.equal(rows[3].toAmount, 500, 'Cross-currency transfer auto-converted at 1 AUD = 5 CNY');
+    assert.equal(rows[3].selected, true);
+
+    // 3. Inline editing fixes row 2 (account, amount, date, note) -> automatically becomes valid & selected!
+    APP.updateBatchRow(2, 'accountId', audAcc.id);
+    APP.updateBatchRow(2, 'amount', '250');
+    APP.updateBatchRow(2, 'date', '2026-12-27T18:45');
+    APP.updateBatchRow(2, 'note', '年终补贴');
+    assert.equal(rows[2].error, '');
+    assert.equal(rows[2].selected, true, 'Fixing errored row auto-selects it');
+    assert.equal(rows[2].amount, 250);
+    assert.equal(rows[2].date, '2026-12-27 18:45:00');
+    assert.equal(rows[2].note, '年终补贴');
+
+    // 4. Commit incremental import -> appends 3 selected rows, preserves orig_1 untouched!
+    APP.commitBatchImport();
+    assert.equal(T.state.transactions.length, 4, '1 original + 3 newly imported = 4 (duplicate skipped)');
+    assert.ok(T.state.transactions.some(t => t.id === 'orig_1'), 'Original transaction strictly preserved');
+    assert.ok(T.state.transactions.some(t => t.note === '拉面' && t.amount === 38.5 && t.currency === 'CNY'));
+    assert.ok(T.state.transactions.some(t => t.note === '年终补贴' && t.amount === 250 && t.currency === 'AUD'));
+    assert.ok(T.state.transactions.some(t => t.type === 'transfer' && t.amount === 100 && t.toAmount === 500));
+    assert.ok(document.getElementById('open-batch-btn'), 'Home tab displays batch import quick button');
+    assert.equal(app.errors.length, 0);
   } finally {
     app.close();
   }
