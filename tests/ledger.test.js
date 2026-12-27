@@ -1329,6 +1329,26 @@ test('26. 30-day decay frequency account ranking & visual account picker sheet',
     assert.equal(T.ui.entry.accountId, 'a_inv');
     assert.equal(T.ui.entry.amount, '88.5', 'Picking account preserves draft amount');
     assert.equal(T.ui.entry.note, '保留草稿', 'Picking account preserves draft note');
+    APP.closeModal();
+
+    // Edit transaction modal ALSO uses the exact same frequency-sorted visual account picker & preserves unsaved edits!
+    APP.openEditTx('new_26');
+    app.$('etx-amt').value = '99.9';
+    app.$('etx-note').value = '编辑后保留备注';
+    APP.openAccountPicker('accountId', 'expense', 'editTx');
+    const pickerTxt = document.getElementById('acc-picker-sheet').textContent;
+    assert.ok(pickerTxt.includes('选择支出账户'));
+    assert.ok(pickerTxt.indexOf('主力信用卡') < pickerTxt.indexOf('老银行卡'), 'editTx picker preserves frequency ranking');
+    APP.pickAccountFromSheet('a_sal');
+    assert.equal(app.$('etx-amt').value, '99.9', 'editTx preserves edited amount across account switch');
+    assert.equal(app.$('etx-note').value, '编辑后保留备注', 'editTx preserves edited note across account switch');
+    assert.ok(document.getElementById('modal-root').textContent.includes('金额 (CNY)'), 'editTx updates currency label live');
+    APP.saveEditTx('new_26');
+    const edited = T.state.transactions.find(t => t.id === 'new_26');
+    assert.equal(edited.accountId, 'a_sal');
+    assert.equal(edited.currency, 'CNY');
+    assert.equal(edited.amount, 99.9);
+    assert.equal(edited.note, '编辑后保留备注');
     assert.equal(app.errors.length, 0);
   } finally {
     app.close();

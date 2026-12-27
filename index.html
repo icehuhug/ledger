@@ -241,7 +241,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.27-r1';
+    const APP_VERSION = '2026.12.27-r2';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -2013,21 +2013,23 @@
     }
 
     // 10. MODALS
+    function renderAccCardBtn(acc, onclickExpr, balances) {
+      if (!acc) return `<button type="button" class="acc-pick-btn" onclick="${onclickExpr}"><span class="sm">请选择账户</span><span class="xs" style="font-size:13px">▾</span></button>`;
+      const g = GROUP_MAP[acc.group] || { icon: '🏦', label: '账户' };
+      const bal = (acc.group === 'invest' && acc.investMode === 'property') ? getPropertyStats(acc).equity : ((balances && balances[acc.id]) || 0);
+      const c = CURRENCIES[acc.currency] || CURRENCIES.AUD;
+      return `<button type="button" class="acc-pick-btn cur-${acc.currency.toLowerCase()}" onclick="${onclickExpr}">
+        <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:14px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span>${acc.archived ? '<span class="pill">已归档</span>' : ''}</div><div class="xs mt4">${esc(g.label)}</div></div></div>
+        <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono ${bal < -0.004 ? 'tx-exp' : ''}" style="font-size:13.5px">${esc(fmtMoney(bal, acc.currency))}</span><span class="xs" style="font-size:13px">▾</span></div>
+      </button>`;
+    }
     const MODAL_BUILDERS = {
       entry() {
         syncUiDefaults();
         const e = ui.entry, fx = state.fx, balances = computeAccountBalances();
-        const entryAccBal = a => (a.group === 'invest' && a.investMode === 'property') ? getPropertyStats(a).equity : (balances[a.id] || 0);
         const activeAccs = getSortedAccountsByFreq(e.type === 'transfer' ? 'transfer_from' : e.type);
         const selAcc = getAccountById(e.accountId) || activeAccs[0], fromAcc = getAccountById(e.fromAccountId) || activeAccs[0], toAcc = getAccountById(e.toAccountId) || activeAccs[1] || activeAccs[0];
-        const accCardBtn = (acc, field, scene) => {
-          if (!acc) return `<button type="button" class="acc-pick-btn" onclick="APP.openAccountPicker('${field}', '${scene}')"><span class="sm">请选择账户</span><span>▾</span></button>`;
-          const g = GROUP_MAP[acc.group] || { icon: '🏦', label: '账户' }, bal = entryAccBal(acc), c = CURRENCIES[acc.currency] || CURRENCIES.AUD;
-          return `<button type="button" class="acc-pick-btn cur-${acc.currency.toLowerCase()}" onclick="APP.openAccountPicker('${field}', '${scene}')">
-            <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:14px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span></div><div class="xs mt4">${esc(g.label)}</div></div></div>
-            <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono ${bal < -0.004 ? 'tx-exp' : ''}" style="font-size:13.5px">${esc(fmtMoney(bal, acc.currency))}</span><span class="xs" style="font-size:13px">▾</span></div>
-          </button>`;
-        };
+        const accCardBtn = (acc, field, scene) => renderAccCardBtn(acc, `APP.openAccountPicker('${field}', '${scene}')`, balances);
         const entryCur = e.type === 'transfer' ? (fromAcc ? fromAcc.currency : 'AUD') : (selAcc ? selAcc.currency : 'AUD');
         const otherCur = entryCur === state.baseCurrency ? (entryCur === 'AUD' ? 'CNY' : 'AUD') : state.baseCurrency;
         const isCross = e.type === 'transfer' && fromAcc && toAcc && fromAcc.currency !== toAcc.currency;
@@ -2106,23 +2108,35 @@
       },
       editTx(data) {
         const tx = state.transactions.find(x => x.id === data.id); if (!tx) return null;
-        const cats = tx.type === 'income' ? state.categories.income : state.categories.expense;
-        const c1Obj = cats.find(c => c.name === (data.cat1 || tx.cat1)) || cats[0];
-        const accLabel = a => `${esc(a.name)} [${a.currency}]`;
+        const balances = computeAccountBalances(), cats = tx.type === 'income' ? state.categories.income : state.categories.expense;
+        const c1Name = data.cat1 !== undefined ? data.cat1 : tx.cat1, c2Name = data.cat2 !== undefined ? data.cat2 : tx.cat2;
+        const c1Obj = cats.find(c => c.name === c1Name) || cats[0];
         const isSigned = tx.type === 'adjust' || tx.type === 'valuation';
+        const accId = data.accountId !== undefined ? data.accountId : tx.accountId;
+        const fromId = data.fromAccountId !== undefined ? data.fromAccountId : tx.fromAccountId;
+        const toId = data.toAccountId !== undefined ? data.toAccountId : tx.toAccountId;
+        const selAcc = getAccountById(accId), fA = getAccountById(fromId), tA = getAccountById(toId);
+        const curCode = tx.type === 'transfer' ? (fA ? fA.currency : tx.currency) : (selAcc ? selAcc.currency : tx.currency);
+        const toCurCode = tA ? tA.currency : (tx.toCurrency || curCode);
+        const dateVal = data.draftDate !== undefined ? data.draftDate : toDatetimeLocal(tx.date);
+        const amtVal = data.draftAmt !== undefined ? data.draftAmt : tx.amount;
+        const toAmtVal = data.draftToAmt !== undefined ? data.draftToAmt : (tx.toAmount !== undefined ? tx.toAmount : tx.amount);
+        const noteVal = data.draftNote !== undefined ? data.draftNote : (tx.note || '');
+        const scene = tx.type === 'income' ? 'income' : (tx.type === 'expense' ? 'expense' : 'all');
         return {
           title: tx.type === 'transfer' ? '✏️ 编辑转账' : (tx.type === 'adjust' ? '⚖️ 编辑余额变更' : (tx.type === 'valuation' ? '📈 编辑净值更新' : '✏️ 编辑流水')),
           body: `<div class="col" style="gap:10px">
-            ${fld('时间', `<input id="etx-date" type="datetime-local" class="inp" value="${esc(toDatetimeLocal(tx.date))}" />`)}
+            ${fld('时间', `<input id="etx-date" type="datetime-local" class="inp" value="${esc(dateVal)}" />`)}
             ${tx.type === 'transfer' ? `
-              <div class="grid2">${fld('转出账户', `<select id="etx-from" class="sel">${accOpts(state.accounts, tx.fromAccountId, accLabel)}</select>`)}${fld('转入账户', `<select id="etx-to" class="sel">${accOpts(state.accounts, tx.toAccountId, accLabel)}</select>`)}</div>
-              <div class="grid2">${fld(`转出金额 (${tx.currency})`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${tx.amount}" />`)}${fld(`转入实收 (${tx.toCurrency || tx.currency})`, `<input id="etx-to-amt" type="number" step="0.01" class="inp mono" value="${tx.toAmount !== undefined ? tx.toAmount : tx.amount}" />`)}</div>
+              <div><label class="lbl">转出账户</label>${renderAccCardBtn(fA, `APP.openAccountPicker('fromAccountId', 'transfer_from', 'editTx')`, balances)}</div>
+              <div><label class="lbl">转入账户</label>${renderAccCardBtn(tA, `APP.openAccountPicker('toAccountId', 'transfer_to', 'editTx')`, balances)}</div>
+              <div class="grid2">${fld(`转出金额 (${curCode})`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${esc(amtVal)}" />`)}${fld(`转入实收 (${toCurCode})`, `<input id="etx-to-amt" type="number" step="0.01" class="inp mono" value="${esc(toAmtVal)}" />`)}</div>
             ` : `
-              ${fld('账户', `<select id="etx-acc" class="sel">${accOpts(state.accounts, tx.accountId, accLabel)}</select>`)}
-              ${fld(`金额 (${tx.currency})${isSigned ? '（正数增加，负数减少）' : ''}`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${tx.amount}" />`)}
-              ${!isSigned ? `<div class="grid2">${fld('一级分类', `<select id="etx-cat1" class="sel" onchange="APP.onEditTxCat1Change(this.value)">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === (data.cat1 || tx.cat1) ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select>`)}${fld('二级分类', `<select id="etx-cat2" class="sel">${((c1Obj && c1Obj.children) || []).map(sub => `<option value="${esc(sub)}" ${sub === (data.cat2 !== undefined ? data.cat2 : tx.cat2) ? 'selected' : ''}>${esc(sub)}</option>`).join('')}</select>`)}</div>` : ''}
+              <div><div class="row-between mb4"><label class="lbl" style="margin:0">账户</label><span class="xs">按近期高频智能排序 · 点击切换</span></div>${renderAccCardBtn(selAcc, `APP.openAccountPicker('accountId', '${scene}', 'editTx')`, balances)}</div>
+              ${fld(`金额 (${curCode})${isSigned ? '（正数增加，负数减少）' : ''}`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${esc(amtVal)}" />`)}
+              ${!isSigned ? `<div class="grid2">${fld('一级分类', `<select id="etx-cat1" class="sel" onchange="APP.onEditTxCat1Change(this.value)">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === c1Name ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select>`)}${fld('二级分类', `<select id="etx-cat2" class="sel">${((c1Obj && c1Obj.children) || []).map(sub => `<option value="${esc(sub)}" ${sub === c2Name ? 'selected' : ''}>${esc(getSubCatIcon(tx.type, c1Name, sub))} ${esc(sub)}</option>`).join('')}</select>`)}</div>` : ''}
             `}
-            ${fld('备注', `<input id="etx-note" type="text" class="inp" value="${esc(tx.note || '')}" />`)}
+            ${fld('备注', `<input id="etx-note" type="text" class="inp" value="${esc(noteVal)}" />`)}
             <div class="grid2 mt6"><button type="button" class="btn danger" onclick="APP.deleteTx('${esc(tx.id)}')">🗑️ 删除</button><button type="button" class="btn" onclick="APP.saveEditTx('${esc(tx.id)}')">保存修改</button></div>
           </div>`,
         };
@@ -2352,8 +2366,7 @@
         const readyCount = rows.filter(r => r.selected && !r.error).length;
         const dupCount = rows.filter(r => r.isDup).length;
         const errCount = rows.filter(r => r.error).length;
-        const expAccs = getSortedAccountsByFreq('expense'), incAccs = getSortedAccountsByFreq('income'), trfF = getSortedAccountsByFreq('transfer_from'), trfT = getSortedAccountsByFreq('transfer_to');
-        const fmtOpt = a => `${(GROUP_MAP[a.group] || {}).icon || ''} ${esc(a.name)} [${a.currency}]`;
+        const balances = computeAccountBalances();
         return {
           title: `📋 导入预览 · 共 ${rows.length} 条`,
           body: `<div class="col" style="gap:8px">
@@ -2378,7 +2391,6 @@
               const cats = isTrf ? [] : (state.categories[r.type] || []);
               const curC1 = cats.find(c => c.name === r.cat1) || cats[0];
               const subList = (curC1 && curC1.children) || [];
-              const accList = r.type === 'income' ? incAccs : expAccs;
               return `<div class="batch-row ${cls}">
                 <div class="row" style="align-items:flex-start;gap:8px">
                   <input type="checkbox" style="margin-top:4px;width:16px;height:16px;flex-shrink:0" ${r.selected && !r.error ? 'checked' : ''} ${r.error ? 'disabled' : ''} onchange="APP.toggleBatchRow(${idx})" />
@@ -2405,13 +2417,11 @@
                     ${fld('时间', `<input type="datetime-local" class="inp sm" value="${esc(toDatetimeLocal(r.date))}" onchange="APP.updateBatchRow(${idx}, 'date', this.value)" />`)}
                   </div>
                   ${isTrf ? `
-                    <div class="grid2">
-                      ${fld('转出账户', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'fromAccountId', this.value)"><option value="">— 请选择 —</option>${accOpts(trfF, r.fromAccountId, fmtOpt)}</select>`)}
-                      ${fld('转入账户', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'toAccountId', this.value)"><option value="">— 请选择 —</option>${accOpts(trfT, r.toAccountId, fmtOpt)}</select>`)}
-                    </div>
+                    <div><label class="lbl">转出账户</label>${renderAccCardBtn(fA, `APP.openAccountPicker('fromAccountId', 'transfer_from', 'batch', ${idx})`, balances)}</div>
+                    <div><label class="lbl">转入账户</label>${renderAccCardBtn(tA, `APP.openAccountPicker('toAccountId', 'transfer_to', 'batch', ${idx})`, balances)}</div>
                     ${isCross ? fld(`转入实收 (${tA.currency})`, `<input type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" value="${r.toAmount || ''}" oninput="APP.updateBatchRow(${idx}, 'toAmount', this.value, true)" onchange="APP.updateBatchRow(${idx}, 'toAmount', this.value)" />`) : ''}
                   ` : `
-                    ${fld('账户（自动决定币种）', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'accountId', this.value)"><option value="">— 请选择账户 —</option>${accOpts(accList, r.accountId, fmtOpt)}</select>`)}
+                    <div><label class="lbl">账户</label>${renderAccCardBtn(acc, `APP.openAccountPicker('accountId', '${r.type}', 'batch', ${idx})`, balances)}</div>
                     <div class="grid2">
                       ${fld('一级分类', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'cat1', this.value)">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === r.cat1 ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select>`)}
                       ${fld('二级分类', `<select class="sel sm" onchange="APP.updateBatchRow(${idx}, 'cat2', this.value)">${subList.map(s => `<option value="${esc(s)}" ${s === r.cat2 ? 'selected' : ''}>${esc(getSubCatIcon(r.type, r.cat1, s))} ${esc(s)}</option>`).join('')}${r.cat2 && !subList.includes(r.cat2) ? `<option value="${esc(r.cat2)}" selected>${esc(r.cat2)}</option>` : ''}</select>`)}
@@ -2444,14 +2454,22 @@
       const balances = computeAccountBalances();
       const entryAccBal = a => (a.group === 'invest' && a.investMode === 'property') ? getPropertyStats(a).equity : (balances[a.id] || 0);
       const { list } = getAccountFreqMeta(pk.scene);
-      const curSelId = ui.entry[pk.field] || '', q = (pk.q || '').trim().toLowerCase();
-      const titleMap = { expense: '选择支出账户', income: '选择收入账户', transfer_from: '选择转出账户', transfer_to: '选择转入账户' };
-      const filtered = list.filter(({ acc }) => (pk.cur === 'ALL' || acc.currency === pk.cur) && (!q || acc.name.toLowerCase().includes(q) || (GROUP_MAP[acc.group]?.label || '').includes(q)));
+      const curSelId = pk.target === 'editTx'
+        ? ((ui.modal && ui.modal.data && ui.modal.data[pk.field]) || '')
+        : (pk.target === 'batch' ? ((ui.batchImport && ui.batchImport.rows && ui.batchImport.rows[pk.batchIdx] && ui.batchImport.rows[pk.batchIdx][pk.field]) || '') : (ui.entry[pk.field] || ''));
+      const fullList = [...list];
+      if (curSelId && !fullList.some(x => x.acc.id === curSelId)) {
+        const archAcc = getAccountById(curSelId);
+        if (archAcc) fullList.push({ acc: archAcc, sceneScore: 0, allScore: 0 });
+      }
+      const q = (pk.q || '').trim().toLowerCase();
+      const titleMap = { expense: '选择支出账户', income: '选择收入账户', transfer_from: '选择转出账户', transfer_to: '选择转入账户', all: '选择账户' };
+      const filtered = fullList.filter(({ acc }) => (pk.cur === 'ALL' || acc.currency === pk.cur) && (!q || acc.name.toLowerCase().includes(q) || (GROUP_MAP[acc.group]?.label || '').includes(q)));
       const rowHtml = ({ acc, sceneScore }, idx) => {
         const g = GROUP_MAP[acc.group] || { icon: '🏦', label: '账户' }, bal = entryAccBal(acc), c = CURRENCIES[acc.currency] || CURRENCIES.AUD, isSel = acc.id === curSelId;
         const hotBadge = (!pk.grouped && idx < 3 && sceneScore > 0.05) ? '<span class="pill inc">常用</span>' : '';
         return `<button type="button" class="acc-pick-row cur-${acc.currency.toLowerCase()} ${isSel ? 'selected' : ''}" onclick="APP.pickAccountFromSheet('${esc(acc.id)}')">
-          <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:13.5px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span>${hotBadge}</div><div class="xs mt4">${esc(g.label)}</div></div></div>
+          <div class="row" style="min-width:0;gap:9px"><span class="acc-pick-ico">${g.icon}</span><div style="min-width:0"><div class="row" style="gap:5px;flex-wrap:wrap"><span class="b" style="font-size:13.5px">${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${c.flag} ${acc.currency}</span>${acc.archived ? '<span class="pill">已归档</span>' : hotBadge}</div><div class="xs mt4">${esc(g.label)}</div></div></div>
           <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono ${bal < -0.004 ? 'tx-exp' : ''}" style="font-size:13px">${esc(fmtMoney(bal, acc.currency))}</span>${isSel ? '<span class="b tx-inc">✓</span>' : ''}</div>
         </button>`;
       };
@@ -2606,9 +2624,25 @@
 
       openEntryModal(type) { if (type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; } ui.entry.date = toDatetimeLocal(nowDateTimeStr()); ui.accPicker = null; applyTopEntryAccounts(ui.entry.type); syncUiDefaults(); this.openModal('entry'); },
       setEntryType(type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; ui.accPicker = null; applyTopEntryAccounts(type); ensureEntryCategory(); renderModal(); },
-      openAccountPicker(field, scene) { ui.accPicker = { field, scene, cur: 'ALL', q: '', grouped: false }; renderModal(); },
+      openAccountPicker(field, scene, target = 'entry', batchIdx = -1) {
+        if (target === 'editTx' && ui.modal && ui.modal.type === 'editTx') this._stashEditTxDraft();
+        ui.accPicker = { target, field, batchIdx, scene, cur: 'ALL', q: '', grouped: false };
+        renderModal();
+      },
       closeAccountPicker() { ui.accPicker = null; renderModal(); },
-      pickAccountFromSheet(accId) { if (!ui.accPicker) return; const f = ui.accPicker.field; ui.accPicker = null; this.setEntryField(f, accId); },
+      pickAccountFromSheet(accId) {
+        if (!ui.accPicker) return;
+        const { target, field, batchIdx } = ui.accPicker;
+        ui.accPicker = null;
+        if (target === 'editTx' && ui.modal && ui.modal.type === 'editTx') {
+          ui.modal.data[field] = accId;
+          renderModal();
+        } else if (target === 'batch' && batchIdx >= 0) {
+          this.updateBatchRow(batchIdx, field, accId);
+        } else {
+          this.setEntryField(field, accId);
+        }
+      },
       setAccPickerFilter(k, v) { if (!ui.accPicker) return; ui.accPicker[k] = v; renderModal(); if (k === 'q' && $('acc-pick-q')) { $('acc-pick-q').focus(); $('acc-pick-q').setSelectionRange(v.length, v.length); } },
       toggleAccPickerGrouped() { if (!ui.accPicker) return; ui.accPicker.grouped = !ui.accPicker.grouped; renderModal(); },
       setEntryField(field, val, silent = false) { ui.entry[field] = val; if (!silent) { if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) this.recalcCrossToAmount(); renderModal(); } },
@@ -2660,23 +2694,33 @@
       returnToReport() { ui.filter = defaultFilter(); ui.tab = 'reports'; render(); window.scrollTo(0, 0); },
       showAllTx() { ui.showAllMonthTx = true; render(); },
 
-      openEditTx(id) { const tx = state.transactions.find(x => x.id === id); if (tx) this.openModal('editTx', { id, cat1: tx.cat1, cat2: tx.cat2 }); },
+      _stashEditTxDraft() {
+        if (!ui.modal || ui.modal.type !== 'editTx') return;
+        [['etx-date','draftDate'],['etx-amt','draftAmt'],['etx-to-amt','draftToAmt'],['etx-note','draftNote'],['etx-cat1','cat1'],['etx-cat2','cat2']].forEach(([elId, k]) => { if ($(elId)) ui.modal.data[k] = $(elId).value; });
+      },
+      openEditTx(id) {
+        const tx = state.transactions.find(x => x.id === id);
+        if (tx) this.openModal('editTx', { id, cat1: tx.cat1, cat2: tx.cat2, accountId: tx.accountId, fromAccountId: tx.fromAccountId, toAccountId: tx.toAccountId });
+      },
       onEditTxCat1Change(newCat1) {
         if (!ui.modal || ui.modal.type !== 'editTx') return;
+        this._stashEditTxDraft();
         const tx = state.transactions.find(x => x.id === ui.modal.data.id), c = (state.categories[tx.type === 'income' ? 'income' : 'expense'] || []).find(x => x.name === newCat1);
         ui.modal.data.cat1 = newCat1; ui.modal.data.cat2 = (c && c.children && c.children[0]) || ''; renderModal();
       },
       saveEditTx(id) {
         const tx = state.transactions.find(x => x.id === id); if (!tx) return;
+        const d = (ui.modal && ui.modal.type === 'editTx' && ui.modal.data) || {};
         const amt = round2(parseFloat($('etx-amt').value));
         if (tx.type !== 'adjust' && tx.type !== 'valuation' && !(amt > 0)) return showToast('请输入大于 0 的金额', 'err');
         tx.date = fromDatetimeLocal($('etx-date').value); tx.note = ($('etx-note').value || '').trim();
         if (tx.type === 'transfer') {
-          const fA = getAccountById($('etx-from').value), tA = getAccountById($('etx-to').value);
+          const fA = getAccountById(d.fromAccountId !== undefined ? d.fromAccountId : tx.fromAccountId);
+          const tA = getAccountById(d.toAccountId !== undefined ? d.toAccountId : tx.toAccountId);
           if (!fA || !tA || fA.id === tA.id) return showToast('转出和转入账户无效', 'err');
           Object.assign(tx, { fromAccountId: fA.id, toAccountId: tA.id, currency: fA.currency, toCurrency: tA.currency, amount: amt, toAmount: round2(parseFloat($('etx-to-amt').value) || amt) });
         } else {
-          const acc = getAccountById($('etx-acc').value); if (!acc) return showToast('账户无效', 'err');
+          const acc = getAccountById(d.accountId !== undefined ? d.accountId : tx.accountId); if (!acc) return showToast('账户无效', 'err');
           const prevAmt = Number(tx.amount) || 0, prevAccId = tx.accountId;
           Object.assign(tx, { accountId: acc.id, currency: acc.currency, amount: amt });
           if (tx.type === 'valuation' && acc.group === 'invest' && acc.investMode === 'property' && prevAccId === acc.id) { acc.propertyValue = Math.max(0, round2((acc.propertyValue || 0) + (amt - prevAmt))); acc.updatedAt = nowTs(); }
