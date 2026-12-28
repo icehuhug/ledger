@@ -1422,3 +1422,109 @@ test('27. Batch incremental JSON import: forgiving AI parser, dup check, inline 
     app.close();
   }
 });
+
+test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, tamper detection, rotation & CSP', async () => {
+  // Shared simulated Private Gist server
+  let cloudContent = '';
+  let cloudUpdatedAt = '2026-12-28T01:00:00Z';
+  let rev = 1;
+  const gistId = 'gist_e2ee_test';
+  const makeFetch = () => async (url, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET' && url.includes('/gists/' + gistId)) {
+      return { ok: true, status: 200, async json() { return { id: gistId, updated_at: cloudUpdatedAt, files: { 'simple_ledger_sync_data.json': { content: cloudContent } } }; } };
+    }
+    if (method === 'PATCH' && url.includes('/gists/' + gistId)) {
+      const body = JSON.parse(init.body);
+      cloudContent = body.files['simple_ledger_sync_data.json'].content;
+      cloudUpdatedAt = `2026-12-28T01:0${++rev}:00Z`;
+      return { ok: true, status: 200, async json() { return { id: gistId, updated_at: cloudUpdatedAt }; } };
+    }
+    return { ok: false, status: 404, async json() { return {}; } };
+  };
+
+  // Start with a LEGACY PLAINTEXT Gist containing Device B's existing transaction
+  const devA = await loadApp({ fetch: makeFetch() });
+  const devB = await loadApp({ fetch: makeFetch() });
+  try {
+    // 0. Strict CSP meta tag & passphrase sanitization check
+    const cspMeta = devA.document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+    assert.ok(cspMeta, 'CSP meta tag must exist');
+    const csp = cspMeta.getAttribute('content');
+    assert.ok(csp.includes('https://api.github.com') && csp.includes('https://gist.githubusercontent.com') && csp.includes("object-src 'none'"));
+    const san = devA.T.sanitizeForCloud({ amount: 100, passphrase: 'leak', e2eePass: 'leak2', password: 'leak3' });
+    assert.equal(san.passphrase, undefined);
+    assert.equal(san.e2eePass, undefined);
+    assert.equal(san.password, undefined);
+
+    // 1. Seed legacy plaintext cloud Gist with tx_legacy
+    const acc0 = devA.T.state.accounts[0];
+    const legacyState = devA.T.buildDefaultState();
+    legacyState.transactions = [{ id: 'tx_legacy', type: 'expense', date: '2026-12-27 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: acc0.id, currency: 'AUD', amount: 88.88, note: 'LEGACY_SECRET_NOTE', updatedAt: 1000 }];
+    legacyState.meta.updatedAt = 1000;
+    cloudContent = JSON.stringify(legacyState);
+
+    // 2. Device A adds tx_a, sets E2EE passphrase, and uploads -> seamlessly merges legacy plaintext + encrypts!
+    devA.T.setGhAuth({ token: 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa', id: gistId });
+    devA.T.state.transactions = [{ id: 'tx_a', type: 'expense', date: '2026-12-28 09:00:00', cat1: '食品酒水', cat2: '早午晚餐', accountId: acc0.id, currency: 'AUD', amount: 25.5, note: 'DEVICE_A_NOTE', updatedAt: 2000 }];
+    devA.T.state.meta.updatedAt = 2000;
+    devA.APP.openModal('sync');
+    devA.$('g-tk').value = 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    devA.$('g-e2ee').value = 'MyFamilyPass2026';
+    devA.$('g-e2ee-confirm').value = 'MyFamilyPass2026';
+    await devA.APP.gistPush();
+
+    // Verify cloud Gist is now opaque AES-256-GCM ciphertext containing ZERO plaintext!
+    const parsedCloud = JSON.parse(cloudContent);
+    assert.equal(devA.T.isEncryptedEnvelope(parsedCloud), true, 'Cloud Gist must be encrypted envelope');
+    assert.ok(!cloudContent.includes('LEGACY_SECRET_NOTE'), 'Ciphertext must hide legacy notes');
+    assert.ok(!cloudContent.includes('DEVICE_A_NOTE'), 'Ciphertext must hide new notes');
+    assert.ok(!cloudContent.includes('MyFamilyPass2026'), 'Passphrase must never appear in cloud payload');
+    assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_legacy'), 'Backward-compatible merge preserved legacy tx');
+    assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_a'));
+
+    // Verify tamper detection rejects modified ciphertext
+    const tampered = JSON.stringify({ ...parsedCloud, ct: 'AAAA' + parsedCloud.ct.slice(4) });
+    await assert.rejects(() => devA.T.unpackCloudContent(tampered, 'MyFamilyPass2026'), /口令错误/);
+
+    // 3. Anti-downgrade: Device B WITHOUT passphrase tries to push offline tx_b -> MUST abort & NEVER overwrite encrypted cloud!
+    const savedEncryptedCloud = cloudContent;
+    devB.T.setGhAuth({ token: 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa', id: gistId, dirty: '1' });
+    devB.T.state.transactions = [{ id: 'tx_b', type: 'income', date: '2026-12-28 10:00:00', cat1: '职业收入', cat2: '工资收入', accountId: acc0.id, currency: 'AUD', amount: 5000, note: 'DEVICE_B_OFFLINE', updatedAt: 3000 }];
+    devB.T.state.meta.updatedAt = 3000;
+    await devB.T.pushGist(true);
+    assert.equal(cloudContent, savedEncryptedCloud, 'Device without passphrase MUST NOT overwrite encrypted cloud');
+    assert.ok(devB.$('sync-btn').textContent.includes('需口令'), 'Topbar sync pill warns user passphrase is required');
+    assert.ok(devB.T.state.transactions.some(t => t.id === 'tx_b'), 'Local offline tx on Device B stays untouched');
+
+    // Wrong passphrase on Device B fails cleanly without corrupting state
+    devB.APP.openModal('sync');
+    devB.$('g-e2ee').value = 'WrongPass999';
+    await devB.APP.gistPull();
+    assert.ok(devB.toast().includes('口令错误'));
+    assert.equal(devB.T.getE2eePass(), '', 'Failed unlock rolls back wrong passphrase');
+
+    // Correct passphrase on Device B unlocks, merges tx_b + tx_a + tx_legacy, and syncs encrypted!
+    devB.$('g-e2ee').value = 'MyFamilyPass2026';
+    devB.$('g-e2ee-confirm').value = 'MyFamilyPass2026';
+    await devB.APP.gistPush();
+    assert.equal(devB.T.state.transactions.length, 3, 'All 3 txs (legacy + A + B) merged cleanly across encrypted sync');
+    assert.ok(devB.T.isEncryptedEnvelope(JSON.parse(cloudContent)));
+    assert.ok(devB.$('sync-btn').textContent.includes('加密同步'));
+
+    // 4. Passphrase rotation on Device A (old pass -> new pass) seamlessly decrypts old cloud & re-encrypts with new pass
+    devA.APP.openModal('sync');
+    devA.$('g-e2ee').value = 'RotatedSecret888';
+    devA.$('g-e2ee-confirm').value = 'RotatedSecret888';
+    await devA.APP.gistPush();
+    const unpackedNew = await devA.T.unpackCloudContent(cloudContent, 'RotatedSecret888');
+    assert.equal(unpackedNew.encrypted, true);
+    assert.equal(unpackedNew.data.transactions.length, 3);
+    await assert.rejects(() => devA.T.unpackCloudContent(cloudContent, 'MyFamilyPass2026'), /口令错误/);
+    assert.equal(devA.errors.length, 0);
+    assert.equal(devB.errors.length, 0);
+  } finally {
+    devA.close();
+    devB.close();
+  }
+});

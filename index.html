@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com https://finnhub.io https://open.er-api.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -41,6 +42,7 @@
     .cloud-dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-right:3px; }
     .cloud-dot.warn { background:var(--amber); }
     .cloud-dot.busy { background:var(--blue); }
+    .cloud-dot.err { background:var(--red); }
 
     .navwrap { position:sticky; top:calc(49px + var(--st)); z-index:90; background:var(--bg-sub); border-bottom:1px solid var(--border); padding:8px 12px; }
     .tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; }
@@ -241,7 +243,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.27-r2';
+    const APP_VERSION = '2026.12.28-r1';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -249,6 +251,9 @@
     const REMOTE_UPDATED_KEY = 'simple_ledger_gh_remote_updated';
     const DIRTY_KEY = 'simple_ledger_gh_dirty';
     const FINNHUB_KEY = 'simple_ledger_finnhub_key';
+    const E2EE_PASS_KEY = 'simple_ledger_e2ee_pass';
+    const E2EE_TAG = 'simple-ledger-e2ee-v1';
+    const E2EE_ITER = 200000;
     const GIST_FILENAME = 'simple_ledger_sync_data.json';
     const AUTH_KEYS = { token: TOKEN_KEY, id: GIST_KEY, last: LAST_SYNC_KEY, remoteUpdated: REMOTE_UPDATED_KEY, dirty: DIRTY_KEY };
 
@@ -397,7 +402,9 @@
     });
     const getFinnhubKey = () => (localStorage.getItem(FINNHUB_KEY) || '').trim();
     const setFinnhubKey = k => { const v = String(k || '').trim(); v ? localStorage.setItem(FINNHUB_KEY, v) : localStorage.removeItem(FINNHUB_KEY); };
-    const BAN_KEYS = { token:1, ghToken:1, githubToken:1, gistToken:1, secret:1, auth:1, gist:1, sync:1, pat:1, finnhubKey:1, apiKey:1 };
+    const getE2eePass = () => (localStorage.getItem(E2EE_PASS_KEY) || '').trim();
+    const setE2eePass = p => { const v = String(p || '').trim(); v ? localStorage.setItem(E2EE_PASS_KEY, v) : localStorage.removeItem(E2EE_PASS_KEY); };
+    const BAN_KEYS = { token:1, ghToken:1, githubToken:1, gistToken:1, secret:1, auth:1, gist:1, sync:1, pat:1, finnhubKey:1, apiKey:1, passphrase:1, e2eePass:1, password:1 };
     function sanitizeForCloud(obj) {
       if (!obj || typeof obj !== 'object') return obj;
       if (Array.isArray(obj)) return obj.map(sanitizeForCloud);
@@ -411,6 +418,50 @@
         throw new Error('安全熔断：检测到数据中疑似包含 GitHub Token，已强制中止上传/导出！');
       }
       return str;
+    }
+
+    // 3B. OPTIONAL END-TO-END ENCRYPTION (WEB CRYPTO AES-256-GCM + PBKDF2-SHA256)
+    const isEncryptedEnvelope = o => Boolean(o && typeof o === 'object' && o.__encrypted === E2EE_TAG && typeof o.ct === 'string' && typeof o.salt === 'string' && typeof o.iv === 'string');
+    function bytesToB64(bytes) {
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    }
+    function b64ToBytes(b64) {
+      const bin = atob(String(b64 || ''));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    async function deriveE2eeKey(passphrase, salt, iter, usages) {
+      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
+      if (!c || !c.subtle) throw new Error('当前环境不支持 Web Crypto 加密，请通过 HTTPS 打开');
+      const baseKey = await c.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+      return c.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, baseKey, { name: 'AES-GCM', length: 256 }, false, usages);
+    }
+    async function encryptCloudPayload(plainJsonStr, passphrase) {
+      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
+      const salt = c.getRandomValues(new Uint8Array(16)), iv = c.getRandomValues(new Uint8Array(12));
+      const key = await deriveE2eeKey(passphrase, salt, E2EE_ITER, ['encrypt']);
+      const ctBuf = await c.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plainJsonStr));
+      return JSON.stringify({ __encrypted: E2EE_TAG, kdf: 'PBKDF2-SHA256', iter: E2EE_ITER, salt: bytesToB64(salt), iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ctBuf)) });
+    }
+    async function unpackCloudContent(contentStr, passphrase, fallbackPass = '') {
+      const parsed = JSON.parse(contentStr);
+      if (!isEncryptedEnvelope(parsed)) return { data: sanitizeForCloud(parsed), encrypted: false };
+      const tryList = [passphrase, fallbackPass].filter((p, i, arr) => p && arr.indexOf(p) === i);
+      if (!tryList.length) { const e = new Error('云端账本已开启端到端加密，请在「☁️ 同步」中输入共享口令解锁'); e.code = 'E2EE_REQUIRED'; throw e; }
+      const salt = b64ToBytes(parsed.salt), iv = b64ToBytes(parsed.iv), ct = b64ToBytes(parsed.ct);
+      const iter = Number(parsed.iter) >= 10000 ? Number(parsed.iter) : E2EE_ITER;
+      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
+      for (const p of tryList) {
+        try {
+          const key = await deriveE2eeKey(p, salt, iter, ['decrypt']);
+          const ptBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+          return { data: sanitizeForCloud(JSON.parse(new TextDecoder().decode(ptBuf))), encrypted: true };
+        } catch (err) {}
+      }
+      const e = new Error('加密口令错误，无法解密云端账本'); e.code = 'E2EE_WRONG_PASS'; throw e;
     }
 
     // 4. STATE MANAGEMENT, PERSISTENCE & TWO-PERSON MERGE
@@ -561,7 +612,7 @@
     }
 
     let state = buildDefaultState();
-    let syncDebounce = null, syncInFlight = false, pushQueued = false, lastAutoCheckMs = 0;
+    let syncDebounce = null, syncInFlight = false, pushQueued = false, lastAutoCheckMs = 0, syncLocked = false, lockHintShown = false;
 
     function loadState() {
       try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { state = normalizeState(JSON.parse(raw)); return; } } catch (e) {}
@@ -1245,15 +1296,19 @@
 
     function buildAiBatchPrompt() {
       const accs = getSortedAccountsByFreq('all').map(a => `${a.name} [${a.currency}]`).join('、');
-      const fmtCats = list => (list || []).map(c => `${c.name}(${(c.children || []).join('/')})`).join('；');
+      const fmtCats = list => (list || []).map(c => `- ${c.name}：${(c.children || []).join(' / ')}`).join('\n');
       const today = dateOnly(nowDateTimeStr());
-      return `请帮我解析图片中的消费/收入/转账记录，仅输出一个合法的 JSON 数组（不要多余解释）。参考今天日期：${today}。\n` +
-        `【我的账户】${accs}\n` +
-        `【支出分类】${fmtCats(state.categories.expense)}\n` +
-        `【收入分类】${fmtCats(state.categories.income)}\n` +
+      return `你是一个多币种个人记账助手，请把截图/账单/文字解析为「简账」可直接导入的纯 JSON 数组（不要多余解释；不确定项请在 note 末尾加 [待确认]）。参考今天日期：${today}。\n\n` +
+        `【我的账户】${accs}\n\n` +
+        `【支出分类】\n${fmtCats(state.categories.expense)}\n\n` +
+        `【收入分类】\n${fmtCats(state.categories.income)}\n\n` +
         `【JSON 字段格式】\n` +
-        `[{"type":"expense","date":"YYYY-MM-DD HH:MM","amount":45.8,"account":"精确账户名","cat1":"一级分类","cat2":"二级分类","note":"商户/备注"}]\n` +
-        `说明：type 取 expense/income/transfer；转账用 fromAccount、toAccount（跨币种可加 toAmount）；amount 为正数，币种自动跟随账户。`;
+        `- 支出/收入：{"type":"expense|income","date":"YYYY-MM-DD HH:MM","amount":45.8,"account":"精确账户名","cat1":"一级分类","cat2":"二级分类","note":"简洁商户名"}\n` +
+        `- 转账/还款/换汇：{"type":"transfer","date":"YYYY-MM-DD HH:MM","amount":1000,"fromAccount":"转出账户","toAccount":"转入账户","toAmount":650,"note":"说明"}\n\n` +
+        `【规则】\n` +
+        `1. amount/toAmount 均为正数数字（不含币种符号）；币种自动跟账户走，外币刷卡按银行最终结算币种金额填写。\n` +
+        `2. 跳过 Pending/失败/撤销记录；还信用卡记 transfer；退款记 income(其他收入/退款返款)；补税记 expense(居家生活/补税)。\n` +
+        `3. 无法确认账户时 account 留空 ""（不要乱猜）；无具体时间默认填 12:00；备注去掉无意义的 VISA/EFTPOS 前缀。`;
     }
 
     function extractJsonPayload(rawText) {
@@ -1546,7 +1601,12 @@
     function updateSyncButton() {
       const auth = getGhAuth(), el = $('sync-btn');
       if (!el) return;
-      el.innerHTML = !auth.token ? '☁️ 同步' : (syncInFlight ? '<span class="cloud-dot busy"></span>同步中' : (auth.dirty === '1' ? '<span class="cloud-dot warn"></span>待同步' : (auth.id ? '<span class="cloud-dot"></span>自动同步' : '☁️ 同步')));
+      const enc = Boolean(getE2eePass());
+      el.innerHTML = !auth.token ? '☁️ 同步'
+        : (syncLocked ? '<span class="cloud-dot err"></span>🔒 需口令'
+        : (syncInFlight ? '<span class="cloud-dot busy"></span>同步中'
+        : (auth.dirty === '1' ? '<span class="cloud-dot warn"></span>待同步'
+        : (auth.id ? `<span class="cloud-dot"></span>${enc ? '🔒 加密同步' : '自动同步'}` : '☁️ 同步'))));
     }
     function renderTopbarAndNav() {
       const cur = CURRENCIES[state.baseCurrency], fxBtn = $('fx-btn');
@@ -1968,7 +2028,7 @@
         <div class="card">
           <div class="h2">☁️ 私人云端数据库（GitHub 私有 Gist）</div>
           <div class="sm mt4">与备菜助手同款安全架构：你的账本数据仅存在你私人的 Secret Gist 与本机浏览器中，公开仓库不含任何个人财务数据。</div>
-          <div class="row mt10 wrap"><span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}</div>
+          <div class="row mt10 wrap"><span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>${getE2eePass() ? '<span class="pill inc">🔐 端到端加密</span>' : (syncLocked ? '<span class="pill exp">🔒 云端已加密·需口令</span>' : '')}${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}</div>
           <div class="row mt10"><button type="button" class="btn sm" onclick="APP.openModal('sync')">配置 / 同步私有云</button></div>
         </div>
         <div class="card">
@@ -2077,16 +2137,27 @@
             <div class="row mt8"><button type="button" class="btn ghost" style="flex:1" onclick="APP.submitEntry(true)">再记一笔</button><button type="button" class="btn ${e.type === 'expense' ? 'exp' : (e.type === 'income' ? 'inc' : 'trf')}" style="flex:2" onclick="APP.submitEntry(false)">保存${e.type === 'expense' ? '支出' : (e.type === 'income' ? '收入' : '转账')}</button></div>`,
         };
       },
-      sync() {
-        const auth = getGhAuth();
+      sync(data) {
+        const auth = getGhAuth(), pass = getE2eePass(), showPass = Boolean(data && data.showPass);
+        const tkVal = (data && data.draftTk !== undefined) ? data.draftTk : auth.token;
+        const pVal = (data && data.draftPass !== undefined) ? data.draftPass : pass;
+        const pConf = (data && data.draftConf !== undefined) ? data.draftConf : '';
         return {
           title: '☁️ GitHub 私有 Gist 云同步',
           body: `
-            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>私人数据隔离 + 双人无感自动同步</b><br/>• 两台设备填入同一个 Token 后，<b>打开页面 / 切回前台</b>自动拉取最新账本，<b>记账/修改后约 1 秒</b>自动合并上传，无需手动点同步。<br/>• 支持<b>先拉后合再传</b>：两人各自记账不会互相覆盖，删除也会同步生效。</div>
-            ${fld('GitHub Token（仅需勾选 gist 权限）', `<input id="g-tk" type="password" class="inp" placeholder="粘贴 ghp_... 或 github_pat_..." value="${esc(auth.token)}" />`)}
-            <div class="row-between mt8"><div class="xs" style="word-break:break-all">状态：${auth.token ? (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 已填 Token，点下方拉取或上传完成绑定')) : '⚪ 未配置'}<br/>Gist ID：${esc(auth.id || '首次拉取自动查找 / 首次上传自动创建')}<br/>上次同步：${esc(auth.last || '尚未同步')}</div>${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}</div>
-            <div class="grid2 mt12"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并上传云端</button></div>
-            <div class="xs mt10">💡 <b>第二个人首次配置</b>：只需粘贴同一个 Token，点一次「🔄 立即拉取 / 绑定」即可自动找到云端账本；之后两边都完全自动同步。</div>`,
+            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>私人数据隔离 + 双人无感自动同步 + 端到端加密</b><br/>• 两台设备填入相同的 Token（及加密口令）后，<b>打开/切回前台</b>自动拉取解密，<b>记账后约 1 秒</b>自动合并加密上传。<br/>• 100% 向后兼容：不填口令保持明文同步；填入口令后自动用 <b>AES-256-GCM</b> 加密覆盖原 Gist，历史数据一条不丢。</div>
+            ${syncLocked ? `<div class="card red" style="padding:9px 11px;font-size:12px;color:var(--red-tx)">🔒 <b>云端账本已开启端到端加密</b>：请在下方输入共享加密口令并点「🔄 立即拉取 / 绑定」解锁同步（本地数据未被改动）。</div>` : ''}
+            ${fld('GitHub Token（仅需勾选 gist 权限）', `<input id="g-tk" type="password" class="inp" placeholder="粘贴 ghp_... 或 github_pat_..." value="${esc(tkVal)}" />`)}
+            <div class="card soft mt10" style="padding:10px 12px;margin-bottom:0">
+              <div class="row-between mb6"><span class="b" style="font-size:12.5px">🔐 端到端加密口令（AES-256-GCM · 可选）</span><button type="button" class="btn xs ghost" onclick="APP.toggleE2eePassVisible()">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button></div>
+              <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" class="inp sm" placeholder="留空不加密；输入共享口令（至少 6 位）即开启云端加密" value="${esc(pVal)}" />
+              <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" class="inp sm mt6" placeholder="确认加密口令（仅首次开启加密或修改口令时填写）" value="${esc(pConf)}" />
+              <div class="xs mt6">状态：${pass ? '<b class="tx-inc">🔐 已启用本地端到端加密</b>（云端仅存密文）' : (syncLocked ? '<b class="tx-exp">🔒 云端已加密，等待输入口令</b>' : '⚪ 当前明文同步（设置口令后自动升级为密文）')}</div>
+              <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令仅存本机浏览器、绝不上传云端。<b>忘记口令将无法解密云端密文</b>，建议存入 iPhone 密码本 / iCloud 钥匙串。</div>
+            </div>
+            <div class="row-between mt10"><div class="xs" style="word-break:break-all">连接：${auth.token ? (syncLocked ? '🔴 需输入加密口令' : (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 已填 Token，点下方拉取或上传完成绑定'))) : '⚪ 未配置'}<br/>Gist ID：${esc(auth.id || '首次拉取自动查找 / 首次上传自动创建')}<br/>上次同步：${esc(auth.last || '尚未同步')}</div>${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}</div>
+            <div class="grid2 mt12"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${pVal ? '加密' : ''}上传</button></div>
+            <div class="xs mt10">💡 <b>第二个人配置</b>：粘贴同一个 Token 和加密口令，点一次「🔄 立即拉取 / 绑定」即可解密同步，之后无需再输密码。</div>`,
         };
       },
       fx() {
@@ -2543,37 +2614,53 @@
     }
     const finishSync = () => { syncInFlight = false; updateSyncButton(); if (pushQueued) { pushQueued = false; pushGist(true); } };
 
-    async function pushGist(silent) {
+    async function pushGist(silent, prevPass = '') {
       const auth = getGhAuth(); if (!auth.token) return;
       if (syncInFlight) { pushQueued = true; return; }
       syncInFlight = true; updateSyncButton();
       let mergedRemote = false;
+      const pass = getE2eePass();
       try {
         if (auth.id) {
-          try {
-            const rem = await fetchRemoteGist(auth);
-            if (rem && !rem.error && rem.content && (!auth.remoteUpdated || !rem.updatedAt || rem.updatedAt !== auth.remoteUpdated)) {
+          let rem = null;
+          try { rem = await fetchRemoteGist(auth); } catch (e) {}
+          if (rem && !rem.error && rem.content) {
+            const needCheck = !auth.remoteUpdated || !rem.updatedAt || rem.updatedAt !== auth.remoteUpdated || !pass || Boolean(prevPass);
+            if (needCheck) {
+              const unpacked = await unpackCloudContent(rem.content, pass, prevPass);
+              if (unpacked.encrypted && !pass) {
+                const e = new Error('云端账本已加密，禁止明文覆盖，请先输入共享加密口令'); e.code = 'E2EE_REQUIRED'; throw e;
+              }
               const before = serializeSafe(state);
-              state = mergeStates(state, sanitizeForCloud(JSON.parse(rem.content)), true);
+              state = mergeStates(state, unpacked.data, true);
               const after = serializeSafe(state);
               if (after !== before) { mergedRemote = true; localStorage.setItem(STORAGE_KEY, after); }
             }
-          } catch (e) {}
+          }
         }
         const safeContent = serializeSafe(state);
+        const uploadContent = pass ? await encryptCloudPayload(safeContent, pass) : safeContent;
         const res = await fetch(auth.id ? ('https://api.github.com/gists/' + auth.id) : 'https://api.github.com/gists', {
           method: auth.id ? 'PATCH' : 'POST',
           headers: { Authorization: 'Bearer ' + auth.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ description: 'Simple Ledger Private Sync (AUD/CNY)', public: false, files: { [GIST_FILENAME]: { content: safeContent } } }),
+          body: JSON.stringify({ description: 'Simple Ledger Private Sync (AUD/CNY)', public: false, files: { [GIST_FILENAME]: { content: uploadContent } } }),
         });
         const err = ghError(res, false); if (err) { if (!silent) showToast(err, 'err'); return; }
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
+        syncLocked = false; lockHintShown = false;
         setGhAuth({ id: data.id || auth.id, last: new Date().toLocaleString(), remoteUpdated: data.updated_at || '', dirty: '' });
         if (!silent || mergedRemote) render(); else updateSyncButton();
-        if (!silent) showToast(mergedRemote ? '☁️ 已合并另一端更新并同步到云端' : '☁️ 私有云端同步成功', 'ok');
-        else if (mergedRemote) showToast('☁️ 已自动合并最新云端变动', 'ok');
-      } catch (e) { if (!silent) showToast('同步失败: ' + e.message, 'err'); }
+        const encTag = pass ? '🔐 ' : '☁️ ';
+        if (!silent) showToast(mergedRemote ? `${encTag}已合并另一端更新并${pass ? '加密' : ''}同步到云端` : `${encTag}私有云端${pass ? '加密' : ''}同步成功`, 'ok');
+        else if (mergedRemote) showToast(`${encTag}已自动合并最新云端变动`, 'ok');
+      } catch (e) {
+        if (e && (e.code === 'E2EE_REQUIRED' || e.code === 'E2EE_WRONG_PASS')) {
+          syncLocked = true; updateSyncButton();
+          if (!silent) showToast(e.message, 'err');
+          else if (!lockHintShown) { lockHintShown = true; showToast('🔒 云端账本已加密，点右上角输入共享口令解锁同步', 'err'); }
+        } else if (!silent) showToast('同步失败: ' + e.message, 'err');
+      }
       finally { finishSync(); }
     }
 
@@ -2586,16 +2673,25 @@
       try {
         const rem = await fetchRemoteGist(auth);
         if (!rem || rem.error) { if (!silent) showToast((rem && rem.error) || '拉取失败', 'err'); return; }
-        if (silent && auth.id && rem.updatedAt && auth.remoteUpdated && rem.updatedAt === auth.remoteUpdated) return;
-        const clean = sanitizeForCloud(JSON.parse(rem.content)), wasEmpty = isFreshDefaultState(state), prevStr = serializeSafe(state);
+        if (silent && !syncLocked && auth.id && rem.updatedAt && auth.remoteUpdated && rem.updatedAt === auth.remoteUpdated) return;
+        const unpacked = await unpackCloudContent(rem.content, getE2eePass());
+        syncLocked = false; lockHintShown = false;
+        const clean = unpacked.data, wasEmpty = isFreshDefaultState(state), prevStr = serializeSafe(state);
         const nextState = silent ? mergeStates(state, clean, false) : normalizeState(clean);
         const changed = serializeSafe(nextState) !== prevStr;
         if (changed || !silent) { state = nextState; saveState(false); }
         setGhAuth({ id: rem.id, last: new Date().toLocaleString(), remoteUpdated: rem.updatedAt, dirty: '' });
         if (!silent || wasEmpty) { ui.homeMonth = getLatestDataMonth(); ui.report.monthKey = ui.homeMonth; }
-        if (!silent) { ui.modal = null; render(); showToast(`☁️ 已拉取 ${state.transactions.length} 条云端账本记录`, 'ok'); }
-        else if (changed) { const m = ui.modal; render(); ui.modal = m; if (m) renderModal(); showToast('☁️ 已自动同步最新账本', 'ok'); }
-      } catch (e) { if (!silent) showToast('拉取失败: ' + e.message, 'err'); }
+        const encTag = unpacked.encrypted ? '🔐 ' : '☁️ ';
+        if (!silent) { ui.modal = null; render(); showToast(`${encTag}已${unpacked.encrypted ? '解密并' : ''}拉取 ${state.transactions.length} 条云端账本记录`, 'ok'); }
+        else if (changed) { const m = ui.modal; render(); ui.modal = m; if (m) renderModal(); showToast(`${encTag}已自动同步最新账本`, 'ok'); }
+      } catch (e) {
+        if (e && (e.code === 'E2EE_REQUIRED' || e.code === 'E2EE_WRONG_PASS')) {
+          syncLocked = true; updateSyncButton();
+          if (!silent) showToast(e.message, 'err');
+          else if (!lockHintShown) { lockHintShown = true; showToast('🔒 云端账本已加密，点右上角输入共享口令解锁同步', 'err'); }
+        } else if (!silent) showToast('拉取失败: ' + e.message, 'err');
+      }
       finally { finishSync(); }
     }
 
@@ -3105,9 +3201,36 @@
         stampMeta('categoriesUpdatedAt'); commit('已删除二级分类');
       },
 
-      gistPush() { const tk = ($('g-tk').value || '').trim(); if (!tk) return showToast('请先粘贴 GitHub Token', 'err'); setGhAuth({ token: tk }); pushGist(false); },
-      gistPull() { const tk = ($('g-tk').value || '').trim(); if (tk) setGhAuth({ token: tk }); pullGist(); },
-      clearGistId() { setGhAuth({ id: '', remoteUpdated: '' }); renderModal(); showToast('已清除 Gist ID'); },
+      toggleE2eePassVisible() {
+        if (!ui.modal || ui.modal.type !== 'sync') return;
+        ui.modal.data.showPass = !ui.modal.data.showPass;
+        if ($('g-tk')) ui.modal.data.draftTk = $('g-tk').value;
+        if ($('g-e2ee')) ui.modal.data.draftPass = $('g-e2ee').value;
+        if ($('g-e2ee-confirm')) ui.modal.data.draftConf = $('g-e2ee-confirm').value;
+        renderModal();
+      },
+      async gistPush() {
+        const tk = ($('g-tk') && $('g-tk').value || '').trim(); if (!tk) return showToast('请先粘贴 GitHub Token', 'err');
+        const oldPass = getE2eePass(), newPass = $('g-e2ee') ? $('g-e2ee').value.trim() : oldPass;
+        const confPass = $('g-e2ee-confirm') ? $('g-e2ee-confirm').value.trim() : '';
+        if (newPass && newPass !== oldPass) {
+          if (newPass.length < 6) return showToast('加密口令至少需要 6 位字符', 'err');
+          if (confPass !== newPass) return showToast('首次开启或修改加密口令时，请在确认框再输一遍相同口令', 'err');
+        }
+        setGhAuth({ token: tk });
+        setE2eePass(newPass);
+        await pushGist(false, oldPass);
+        if (syncLocked && newPass !== oldPass) setE2eePass(oldPass);
+      },
+      async gistPull() {
+        const tk = ($('g-tk') && $('g-tk').value || '').trim();
+        const prevPass = getE2eePass(), typedPass = $('g-e2ee') ? $('g-e2ee').value.trim() : prevPass;
+        if (tk) setGhAuth({ token: tk });
+        setE2eePass(typedPass);
+        await pullGist(false);
+        if (syncLocked && typedPass && typedPass !== prevPass) setE2eePass(prevPass);
+      },
+      clearGistId() { setGhAuth({ id: '', remoteUpdated: '' }); syncLocked = false; renderModal(); showToast('已清除 Gist ID'); },
 
       openBatchImportModal() {
         ui.batchImport = { step: 'input', rawText: '', showPrompt: false, rows: [] };

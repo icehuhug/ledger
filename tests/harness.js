@@ -9,10 +9,10 @@ const { JSDOM, VirtualConsole } = require('jsdom');
 const HTML_PATH = path.join(__dirname, '..', 'index.html');
 
 const EXPOSE = [
-  'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'FINNHUB_KEY', 'GIST_FILENAME',
+  'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'FINNHUB_KEY', 'E2EE_PASS_KEY', 'GIST_FILENAME',
   'DEFAULT_CATEGORIES', 'DEFAULT_ACCOUNTS',
   'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
-  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey',
+  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey', 'getE2eePass', 'setE2eePass', 'isEncryptedEnvelope', 'encryptCloudPayload', 'unpackCloudContent',
   'buildDefaultState', 'normalizeState', 'mergeStates', 'loadState', 'saveState',
   'computeAccountBalances', 'computeAccountRunningBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'computeXIRR', 'computeAccountMonthlySeries', 'computeInvestmentPerformance', 'recordHoldingsAutoSnapshot', 'getAccountDisplayValue', 'getPropertyStats', 'getSortedAccountsByFreq', 'parseBatchJsonTransactions', 'buildAiBatchPrompt', 'filterTransactionsForPeriod',
   'summarizeTransactions', 'buildCategoryBreakdown', 'buildTrendSeries',
@@ -55,6 +55,8 @@ async function loadApp(opts = {}) {
       window.DecompressionStream = globalThis.DecompressionStream;
       window.Response = globalThis.Response;
       window.TextDecoder = globalThis.TextDecoder;
+      window.TextEncoder = globalThis.TextEncoder;
+      Object.defineProperty(window, 'crypto', { value: globalThis.crypto, configurable: true });
       for (const [k, v] of Object.entries(opts.storage || {})) {
         window.localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
       }
