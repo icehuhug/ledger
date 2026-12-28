@@ -243,7 +243,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.28-r2';
+    const APP_VERSION = '2026.12.28-r3';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -2233,43 +2233,90 @@
         };
       },
       sync(data) {
-        const auth = getGhAuth(), hasKey = hasE2eeKey(), editingPass = Boolean(data && data.editingPass), showPass = Boolean(data && data.showPass);
+        const auth = getGhAuth(), hasTk = Boolean(auth.token), hasKey = hasE2eeKey();
+        const editingTk = Boolean(data && data.editingTk), editingPass = Boolean(data && data.editingPass);
+        const showTk = Boolean(data && data.showTk), showPass = Boolean(data && data.showPass);
         const tkVal = (data && data.draftTk !== undefined) ? data.draftTk : '';
         const pVal = (data && data.draftPass !== undefined) ? data.draftPass : '';
         const pConf = (data && data.draftConf !== undefined) ? data.draftConf : '';
         const modeLabel = e2eeStorageMode === 'idb-pbkdf2' ? 'IndexedDB 不可导出密钥' : (e2eeStorageMode === 'idb-wrapped' ? 'IndexedDB 设备密钥加密封装' : (e2eeStorageMode === 'memory' ? '仅本次会话内存有效' : ''));
+        const card1 = (hasTk && !editingTk) ? `
+          <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between">
+              <div style="min-width:0">
+                <div class="b tx-inc" style="font-size:12.5px">☁️ 1. 云端连接 · Token 已保存</div>
+                <div class="xs mt4" style="word-break:break-all">${syncLocked ? '🔴 云端已加密，等待下方输入口令' : (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 点下方「立即拉取」或「合并上传」完成绑定'))}<br/>Gist ID：${esc(auth.id || '首次拉取自动查找 / 上传自动创建')}${auth.last ? ` · 上次：${esc(auth.last)}` : ''}</div>
+              </div>
+              <div class="col" style="gap:4px;flex-shrink:0;align-items:flex-end">
+                <button type="button" class="btn xs ghost" onclick="APP.toggleEditGhToken(true)">更换 Token</button>
+                ${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}
+              </div>
+            </div>
+          </div>` : `
+          <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between mb6">
+              <span class="b" style="font-size:12.5px">☁️ 1. 云端连接（GitHub Token）</span>
+              <div class="row" style="gap:4px">
+                <button type="button" class="btn xs ghost" onclick="APP.toggleSyncVis('showTk')">${showTk ? '🙈 隐藏' : '👁️ 显示'}</button>
+                ${hasTk ? `<button type="button" class="btn xs ghost" onclick="APP.toggleEditGhToken(false)">取消</button>` : ''}
+              </div>
+            </div>
+            <input id="g-tk" type="${showTk ? 'text' : 'password'}" autocomplete="off" class="inp sm" placeholder="粘贴 ghp_... 或 github_pat_...（仅需勾选 gist 权限）" value="${esc(tkVal)}" />
+            <div class="xs mt6">${hasTk ? '同账号更换新 Token 不会影响已有加密口令或历史数据。' : '仅存在本机浏览器，负责读写你私人的 Secret Gist。'}</div>
+            ${hasTk ? `<button type="button" class="btn sm full mt8" onclick="APP.saveGhToken()">💾 保存新 Token</button>` : ''}
+          </div>`;
+
+        const card2 = syncLocked ? `
+          <div class="card red" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between mb6">
+              <span class="b tx-exp" style="font-size:12.5px">🔒 2. 输入共享加密口令解锁</span>
+              <button type="button" class="btn xs ghost" onclick="APP.toggleSyncVis('showPass')">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
+            </div>
+            <div class="xs mb6" style="color:var(--red-tx)">云端账本已开启端到端加密（本地数据未被改动），输入口令一次即可恢复双人自动同步：</div>
+            <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="current-password" class="inp sm" placeholder="输入共享加密口令" value="${esc(pVal)}" />
+            <button type="button" class="btn sm full mt8" onclick="APP.gistPull()">🔓 解锁并拉取云端账本</button>
+          </div>` : ((hasKey && !editingPass) ? `
+          <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between">
+              <div style="min-width:0">
+                <div class="b tx-inc" style="font-size:12.5px">🔐 2. 账本内容加密 · 已启用</div>
+                <div class="xs mt4">${esc(modeLabel)} · 本机不存明文不回显；换 Token 无需改此口令。</div>
+              </div>
+              <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(true)">🔑 修改口令</button>
+            </div>
+          </div>` : (!hasKey && !editingPass) ? `
+          <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between">
+              <div style="min-width:0">
+                <div class="b" style="font-size:12.5px">🔐 2. 账本内容加密（AES-256-GCM · 可选）</div>
+                <div class="xs mt4">当前为明文同步；开启后云端仅存密文，不丢历史数据。</div>
+              </div>
+              <button type="button" class="btn xs soft" onclick="APP.toggleEditE2eePass(true)">🔐 开启加密</button>
+            </div>
+          </div>` : `
+          <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
+            <div class="row-between mb6">
+              <span class="b" style="font-size:12.5px">🔐 2. ${hasKey ? '修改端到端加密口令' : '开启端到端加密'}</span>
+              <div class="row" style="gap:4px">
+                <button type="button" class="btn xs ghost" onclick="APP.toggleSyncVis('showPass')">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
+                <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(false)">取消</button>
+              </div>
+            </div>
+            <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm" placeholder="${hasKey ? '输入新加密口令（至少 6 位）' : '设置共享加密口令（至少 6 位）'}" value="${esc(pVal)}" />
+            <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm mt6" placeholder="再次输入确认口令（防止打错）" value="${esc(pConf)}" />
+            <div class="xs mt6">${hasKey ? '将自动用旧密钥解密合并，再用新口令重加密上传（不动 GitHub Token）。' : '开启后将合并原云端明文并加密覆盖回原 Gist，历史数据一条不丢。'}</div>
+            <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令转为不可导出密钥存在本机，<b>忘记口令无法解密云端密文</b>，请存入 iPhone 密码本。</div>
+            <button type="button" class="btn sm full mt8" onclick="APP.gistPush()">🔐 ${hasKey ? '保存新口令并重加密上传' : '开启加密并上传云端'}</button>
+          </div>`);
+
         return {
           title: '☁️ GitHub 私有 Gist 云同步',
           body: `
-            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>私人数据隔离 + 双人无感自动同步 + 端到端加密</b><br/>• 两台设备填入相同的 Token（及加密口令）后，<b>打开/切回前台</b>自动拉取解密，<b>记账后约 1 秒</b>自动合并加密上传。<br/>• 100% 向后兼容：填入口令后自动用 <b>AES-256-GCM</b> 加密覆盖原 Gist；口令转为不可导出密钥存在本机 IndexedDB，<b>绝不存明文密码、绝不回显</b>。</div>
-            ${syncLocked ? `<div class="card red" style="padding:9px 11px;font-size:12px;color:var(--red-tx)">🔒 <b>云端账本已开启端到端加密</b>：请在下方输入共享加密口令并点「🔄 立即拉取 / 绑定」解锁同步（本地数据未被改动）。</div>` : ''}
-            ${fld(auth.token ? 'GitHub Token（已保存 · 留空保持不变，粘贴新值可替换）' : 'GitHub Token（仅需勾选 gist 权限）', `<input id="g-tk" type="password" class="inp" placeholder="${auth.token ? '已安全保存 Token（留空保持不变）' : '粘贴 ghp_... 或 github_pat_...'}" value="${esc(tkVal)}" />`)}
-            <div class="card soft mt10" style="padding:10px 12px;margin-bottom:0">
-              ${(hasKey && !editingPass) ? `
-                <div class="row-between">
-                  <div>
-                    <div class="b tx-inc" style="font-size:12.5px">🔐 端到端加密已启用</div>
-                    <div class="xs mt4">${esc(modeLabel)} · 本机不存明文密码，已保存口令无法回显。</div>
-                  </div>
-                  <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(true)">🔑 修改口令</button>
-                </div>
-              ` : `
-                <div class="row-between mb6">
-                  <span class="b" style="font-size:12.5px">🔐 ${hasKey ? '设置新加密口令' : '端到端加密口令（AES-256-GCM · 可选）'}</span>
-                  <div class="row" style="gap:4px">
-                    <button type="button" class="btn xs ghost" onclick="APP.toggleE2eePassVisible()">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
-                    ${hasKey ? `<button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(false)">取消</button>` : ''}
-                  </div>
-                </div>
-                <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm" placeholder="${hasKey ? '输入新加密口令（至少 6 位）' : '留空不加密；输入共享口令（至少 6 位）即开启云端加密'}" value="${esc(pVal)}" />
-                <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm mt6" placeholder="确认加密口令（仅首次开启加密或改密时填写；拉取解锁无需填）" value="${esc(pConf)}" />
-                <div class="xs mt6">${syncLocked ? '<b class="tx-exp">🔒 云端已加密，等待输入口令解锁</b>' : (hasKey ? '保存后将自动用旧密钥解密合并，再用新口令重加密上传。' : '⚪ 当前明文同步（设置口令后自动升级为密文）')}</div>
-                <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令仅用于本机派生不可导出密钥、绝不存明文也不上传云端。<b>忘记口令将无法解密云端密文</b>，建议存入 iPhone 密码本。</div>
-              `}
-            </div>
-            <div class="row-between mt10"><div class="xs" style="word-break:break-all">连接：${auth.token ? (syncLocked ? '🔴 需输入加密口令' : (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 已填 Token，点下方拉取或上传完成绑定'))) : '⚪ 未配置'}<br/>Gist ID：${esc(auth.id || '首次拉取自动查找 / 首次上传自动创建')}<br/>上次同步：${esc(auth.last || '尚未同步')}</div>${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}</div>
-            <div class="grid2 mt12"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${(hasKey || pVal) ? '加密' : ''}上传</button></div>
-            <div class="xs mt10">💡 <b>第二个人配置</b>：粘贴同一个 Token 和加密口令，点一次「🔄 立即拉取 / 绑定」即可解密同步，之后无需再输密码。</div>`,
+            <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">🔒 <b>双人无感自动同步</b>：1 号卡管云端通道（GitHub Token），2 号卡管内容加密（共享口令），两者完全独立、互不影响。</div>
+            ${card1}
+            ${card2}
+            <div class="grid2 mt6"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${hasKey ? '加密' : ''}上传</button></div>
+            <div class="xs mt8">💡 日常记账会自动同步，一般无需手动点击。第二台手机首次配置时，先填 Token 点「🔄 立即拉取」，若云端已加密再输入一次共享口令解锁即可。</div>`,
         };
       },
       fx() {
@@ -2789,13 +2836,14 @@
         const rem = await fetchRemoteGist(auth);
         if (!rem || rem.error) { if (!silent) showToast((rem && rem.error) || '拉取失败', 'err'); return; }
         if (silent && !syncLocked && auth.id && rem.updatedAt && auth.remoteUpdated && rem.updatedAt === auth.remoteUpdated) return;
+        const wasLockedDirty = syncLocked && auth.dirty === '1';
         const unpacked = await unpackCloudContent(rem.content, e2eeKey);
         syncLocked = false; lockHintShown = false;
         const clean = unpacked.data, wasEmpty = isFreshDefaultState(state), prevStr = serializeSafe(state);
-        const nextState = silent ? mergeStates(state, clean, false) : normalizeState(clean);
+        const nextState = (silent || wasLockedDirty) ? mergeStates(state, clean, false) : normalizeState(clean);
         const changed = serializeSafe(nextState) !== prevStr;
-        if (changed || !silent) { state = nextState; saveState(false); }
-        setGhAuth({ id: rem.id, last: new Date().toLocaleString(), remoteUpdated: rem.updatedAt, dirty: '' });
+        if (changed || !silent) { state = nextState; saveState(wasLockedDirty); }
+        setGhAuth({ id: rem.id, last: new Date().toLocaleString(), remoteUpdated: rem.updatedAt, dirty: wasLockedDirty ? '1' : '' });
         if (!silent || wasEmpty) { ui.homeMonth = getLatestDataMonth(); ui.report.monthKey = ui.homeMonth; }
         const encTag = unpacked.encrypted ? '🔐 ' : '☁️ ';
         if (!silent) { ui.modal = null; render(); showToast(`${encTag}已${unpacked.encrypted ? '解密并' : ''}拉取 ${state.transactions.length} 条云端账本记录`, 'ok'); }
@@ -3316,23 +3364,40 @@
         stampMeta('categoriesUpdatedAt'); commit('已删除二级分类');
       },
 
-      toggleEditE2eePass(on) {
+      _stashSyncDraft() {
         if (!ui.modal || ui.modal.type !== 'sync') return;
-        if ($('g-tk')) ui.modal.data.draftTk = $('g-tk').value;
-        ui.modal.data.editingPass = Boolean(on);
-        ui.modal.data.showPass = false;
-        ui.modal.data.draftPass = '';
-        ui.modal.data.draftConf = '';
-        renderModal();
-      },
-      toggleE2eePassVisible() {
-        if (!ui.modal || ui.modal.type !== 'sync') return;
-        ui.modal.data.showPass = !ui.modal.data.showPass;
         if ($('g-tk')) ui.modal.data.draftTk = $('g-tk').value;
         if ($('g-e2ee')) ui.modal.data.draftPass = $('g-e2ee').value;
         if ($('g-e2ee-confirm')) ui.modal.data.draftConf = $('g-e2ee-confirm').value;
+      },
+      toggleEditGhToken(on) {
+        if (!ui.modal || ui.modal.type !== 'sync') return;
+        this._stashSyncDraft();
+        Object.assign(ui.modal.data, { editingTk: Boolean(on), showTk: false, draftTk: '' });
         renderModal();
       },
+      saveGhToken() {
+        const tk = ($('g-tk') && $('g-tk').value || '').trim();
+        if (!tk) return showToast('请先粘贴新的 GitHub Token', 'err');
+        setGhAuth({ token: tk });
+        if (ui.modal && ui.modal.type === 'sync') Object.assign(ui.modal.data, { editingTk: false, showTk: false, draftTk: '' });
+        updateSyncButton();
+        renderModal();
+        showToast('✅ 已更新 GitHub Token（加密口令不受影响）', 'ok');
+      },
+      toggleEditE2eePass(on) {
+        if (!ui.modal || ui.modal.type !== 'sync') return;
+        this._stashSyncDraft();
+        Object.assign(ui.modal.data, { editingPass: Boolean(on), showPass: false, draftPass: '', draftConf: '' });
+        renderModal();
+      },
+      toggleSyncVis(k) {
+        if (!ui.modal || ui.modal.type !== 'sync') return;
+        this._stashSyncDraft();
+        ui.modal.data[k] = !ui.modal.data[k];
+        renderModal();
+      },
+      toggleE2eePassVisible() { this.toggleSyncVis('showPass'); },
       async gistPush() {
         await ensureE2eeLoaded();
         const tk = (($('g-tk') && $('g-tk').value) || '').trim() || getGhAuth().token;

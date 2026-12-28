@@ -1464,12 +1464,13 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     legacyState.meta.updatedAt = 1000;
     cloudContent = JSON.stringify(legacyState);
 
-    // 2. Device A adds tx_a, sets E2EE passphrase, and uploads -> seamlessly merges legacy plaintext + encrypts!
+    // 2. Device A adds tx_a, sets E2EE passphrase via Card 2, and uploads -> seamlessly merges legacy plaintext + encrypts!
     devA.T.setGhAuth({ token: 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa', id: gistId });
     devA.T.state.transactions = [{ id: 'tx_a', type: 'expense', date: '2026-12-28 09:00:00', cat1: '食品酒水', cat2: '早午晚餐', accountId: acc0.id, currency: 'AUD', amount: 25.5, note: 'DEVICE_A_NOTE', updatedAt: 2000 }];
     devA.T.state.meta.updatedAt = 2000;
     devA.APP.openModal('sync');
-    devA.$('g-tk').value = 'ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    assert.equal(devA.$('g-tk'), null, 'Saved Token collapses cleanly in Card 1 until user clicks Replace Token');
+    devA.APP.toggleEditE2eePass(true);
     devA.$('g-e2ee').value = 'MyFamilyPass2026';
     devA.$('g-e2ee-confirm').value = 'MyFamilyPass2026';
     await devA.APP.gistPush();
@@ -1485,12 +1486,18 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_legacy'), 'Backward-compatible merge preserved legacy tx');
     assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_a'));
 
-    // Reopening sync modal MUST NEVER echo saved passphrase or token back into DOM!
+    // Reopening sync modal MUST NEVER echo saved passphrase or token; replacing Token leaves E2EE key completely untouched!
     devA.APP.openModal('sync');
     const syncHtml = devA.document.getElementById('modal-root').innerHTML;
     assert.ok(!syncHtml.includes('MyFamilyPass2026'), 'Saved passphrase must NEVER be echoed in sync modal');
     assert.ok(!syncHtml.includes('ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'Saved token must NEVER be echoed in sync modal');
+    assert.equal(devA.$('g-tk'), null);
     assert.equal(devA.$('g-e2ee'), null, 'Password input is hidden until user explicitly clicks Modify');
+    devA.APP.toggleEditGhToken(true);
+    devA.$('g-tk').value = 'ghp_bbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    devA.APP.saveGhToken();
+    assert.equal(devA.T.getGhAuth().token, 'ghp_bbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+    assert.equal(devA.T.hasE2eeKey(), true, 'Replacing GitHub Token must NOT alter or clear E2EE key');
     devA.APP.toggleEditE2eePass(true);
     assert.equal(devA.$('g-e2ee').value, '', 'Modify password input starts strictly empty');
     devA.APP.closeModal();
@@ -1509,18 +1516,19 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     assert.ok(devB.$('sync-btn').textContent.includes('需口令'), 'Topbar sync pill warns user passphrase is required');
     assert.ok(devB.T.state.transactions.some(t => t.id === 'tx_b'), 'Local offline tx on Device B stays untouched');
 
-    // Wrong passphrase on Device B fails cleanly without corrupting state
+    // Wrong passphrase on Device B (single unlock input in syncLocked Card 2) fails cleanly without corrupting state
     devB.APP.openModal('sync');
+    assert.equal(devB.$('g-e2ee-confirm'), null, 'Unlocking encrypted cloud on Device B requires only 1 passphrase field');
     devB.$('g-e2ee').value = 'WrongPass999';
     await devB.APP.gistPull();
     assert.ok(devB.toast().includes('口令错误'));
     assert.equal(devB.T.hasE2eeKey(), false, 'Failed unlock rolls back wrong passphrase');
 
-    // Correct passphrase on Device B unlocks, merges tx_b + tx_a + tx_legacy, and syncs encrypted!
+    // Correct passphrase on Device B unlocks via 1-field pull AND automatically merges offline tx_b + tx_a + tx_legacy!
     devB.$('g-e2ee').value = 'MyFamilyPass2026';
-    devB.$('g-e2ee-confirm').value = 'MyFamilyPass2026';
-    await devB.APP.gistPush();
-    assert.equal(devB.T.state.transactions.length, 3, 'All 3 txs (legacy + A + B) merged cleanly across encrypted sync');
+    await devB.APP.gistPull();
+    assert.equal(devB.T.state.transactions.length, 3, 'Unlock pull automatically preserves & merges offline tx_b + tx_a + tx_legacy');
+    await devB.T.pushGist(false);
     assert.ok(devB.T.isEncryptedEnvelope(JSON.parse(cloudContent)));
     assert.ok(devB.$('sync-btn').textContent.includes('加密同步'));
 
