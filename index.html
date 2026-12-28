@@ -243,7 +243,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.28-r3';
+    const APP_VERSION = '2026.12.28-r4';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -1818,7 +1818,7 @@
                 <button type="button" class="btn xs ghost" onclick="APP.exitDetailMode()">← ${returnLabel}</button>
               </div>
               <div class="row-between mt8">
-                <span class="xs" style="color:var(--blue-tx)">${selProp ? `累计投入 ${esc(fmtMoney(selProp.totalInvested, selectedAcc.currency))} · 剩余房贷 ${esc(fmtMoney(selProp.mortgage, selectedAcc.currency))}` : `全部历史明细 · 共 ${filtered.length} 笔 · 含笔后余额`}</span>
+                <span class="xs" style="color:var(--blue-tx)">${selProp ? `累计投入 ${esc(fmtMoney(selProp.totalInvested, selectedAcc.currency))} · 剩余房贷 ${esc(fmtMoney(selProp.mortgage, selectedAcc.currency))}` : `全部历史明细 · 共 ${filtered.length} 笔`}</span>
                 <span class="b mono" style="font-size:15px;color:var(--blue-tx)">${selProp ? `当前净值 ${esc(fmtMoney(selProp.equity, selectedAcc.currency))}` : `当前余额 ${esc(fmtMoney(selBal, selectedAcc.currency))}`}</span>
               </div>
             </div>
@@ -1828,11 +1828,11 @@
             ${f.q ? `<button type="button" class="btn xs ghost" onclick="APP.setFilter('q', '')">清空</button>` : ''}
           </div></div>
         `}
-        ${(!isDetailMode && selectedAcc) ? `<div class="card blue" style="padding:9px 12px;margin-bottom:10px"><div class="row-between"><span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔 · 含笔后余额）</span><button type="button" class="btn xs ghost" onclick="APP.resetFilters()">返回本月</button></div></div>` : ''}
+        ${(!isDetailMode && selectedAcc) ? `<div class="card blue" style="padding:9px 12px;margin-bottom:10px"><div class="row-between"><span class="b" style="font-size:12.5px;color:var(--blue-tx)">🏦 正在查看「${esc(selectedAcc.name)}」全部历史明细（共 ${filtered.length} 笔）</span><button type="button" class="btn xs ghost" onclick="APP.resetFilters()">返回本月</button></div></div>` : ''}
         ${!state.transactions.length ? `
           <div class="card empty">
             <div style="font-size:32px;margin-bottom:6px">📒</div><div class="b">还没有记账记录</div>
-            <div class="sm mt4">点击上方「＋ 记一笔」开始记账，或去「设置」一键导入你的随手记 Excel / 连接私有 Gist 云端账本。</div>
+            <div class="sm mt4">点击上方「＋ 记一笔」开始记账，或去「设置」导入账本 / 连接云端同步。</div>
             <div class="row mt12" style="justify-content:center">
               <button type="button" class="btn soft sm" onclick="APP.setTab('settings')">📥 导入随手记账本</button>
               <button type="button" class="btn ghost sm" onclick="APP.openModal('sync')">☁️ 拉取云端备份</button>
@@ -1930,7 +1930,7 @@
         ${investList.length ? `
           <div class="card" style="padding:12px 14px;cursor:pointer" onclick="APP.setTab('investments')">
             <div class="row-between">
-              <div><div class="h3">📈 投资理财 (${investList.length} 个账户)</div><div class="xs mt4">点击进入「投资」页查看持仓、收益与刷新美股股价</div></div>
+              <div class="h3">📈 投资理财 (${investList.length} 个账户)</div>
               <div class="row" style="gap:6px;flex-shrink:0"><span class="b mono" style="font-size:15px">${esc(fmtMoney(investSumBase, base))}</span><span class="sm">›</span></div>
             </div>
           </div>` : ''}
@@ -1939,7 +1939,7 @@
             <div class="row-between" style="padding:10px 12px;background:#faf9f5;border-bottom:1px solid var(--border)"><span class="h3">${g.icon} ${esc(g.label)} (${g.list.length})</span><span class="sm b mono">${esc(fmtMoney(g.sumBase, base))}</span></div>
             ${g.list.map(acc => {
               const b = nw.balances[acc.id] || 0, conv = convertAmount(b, acc.currency, base, fx);
-              return `<div class="acc-item" onclick="APP.jumpToAccountTx('${esc(acc.id)}')"><div class="flex1"><div class="acc-name"><span>${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${acc.currency}</span>${acc.archived ? '<span class="pill">已归档</span>' : ''}</div><div class="xs mt4">点击查看全部明细</div></div><div class="row" style="gap:8px;flex-shrink:0"><div><div class="acc-bal ${b < -0.004 ? 'tx-exp' : ''}">${esc(fmtMoney(b, acc.currency))}</div>${acc.currency !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(conv, base))}</div>` : ''}</div><button type="button" class="icon-btn" title="编辑账户与余额" onclick="event.stopPropagation();APP.openAccountModal('${esc(acc.id)}')">✏️</button></div></div>`;
+              return `<div class="acc-item" onclick="APP.jumpToAccountTx('${esc(acc.id)}')"><div class="flex1"><div class="acc-name"><span>${esc(acc.name)}</span><span class="pill ${acc.currency.toLowerCase()}">${acc.currency}</span>${acc.archived ? '<span class="pill">已归档</span>' : ''}</div></div><div class="row" style="gap:8px;flex-shrink:0"><div><div class="acc-bal ${b < -0.004 ? 'tx-exp' : ''}">${esc(fmtMoney(b, acc.currency))}</div>${acc.currency !== base ? `<div class="tx-eq">≈ ${esc(fmtMoney(conv, base))}</div>` : ''}</div><button type="button" class="icon-btn" title="编辑账户与余额" onclick="event.stopPropagation();APP.openAccountModal('${esc(acc.id)}')">✏️</button></div></div>`;
             }).join('')}
           </div>`).join('')}`;
     }
@@ -1954,7 +1954,7 @@
       if (iv.accountId !== 'ALL' && !pf.details.some(d => d.acc.id === iv.accountId)) iv.accountId = 'ALL';
       const perf = pf.details.length ? computeInvestmentPerformance(pf, { accountId: iv.accountId, range: iv.range, baseCur: base }) : null;
       const fmtXirr = v => v === null ? '--' : `${v >= 0 ? '+' : ''}${v}%`;
-      const xirrSub = perf ? (perf.xirr === null ? (perf.single && perf.single.mode === 'property' ? '未录购房日' : '需满30天') : (perf.xirrExcludedProp ? '不含房产' : '资金加权')) : '';
+      const xirrSub = perf ? (perf.xirr === null ? (perf.single && perf.single.mode === 'property' ? '未录购房日' : '需满30天') : (perf.xirrExcludedProp ? '不含房产' : '')) : '';
       const snapTargetAccId = (iv.accountId !== 'ALL' ? iv.accountId : (pf.details[0] ? pf.details[0].acc.id : ''));
       const perfCard = !perf ? '' : `
         <div class="card" style="padding:12px 14px">
@@ -1975,7 +1975,7 @@
           </div>
           <div class="grid2 mb8">
             ${kpiBox('区间收益率', `${perf.periodReturnPct >= 0 ? '+' : ''}${perf.periodReturnPct}%`, plClass(perf.periodReturnPct), '<div class="xs mt4">剔除本金进出</div>', '8px 10px')}
-            ${kpiBox('估算年化 (XIRR)', fmtXirr(perf.xirr), perf.xirr === null ? 'tx-mut' : plClass(perf.xirr), xirrSub ? `<div class="xs mt4">${xirrSub}</div>` : '', '8px 10px')}
+            ${kpiBox('估算年化', fmtXirr(perf.xirr), perf.xirr === null ? 'tx-mut' : plClass(perf.xirr), xirrSub ? `<div class="xs mt4">${xirrSub}</div>` : '', '8px 10px')}
           </div>
           <div class="row-between mb6">
             <div class="seg c2" style="padding:3px">${[['bar','📊 月度盈亏'],['line','📈 累计曲线']].map(([t,l]) => `<button type="button" style="padding:4px 10px;font-size:11.5px" class="${iv.chartType === t ? 'active' : ''}" onclick="APP.setInvestChartType('${t}')">${l}</button>`).join('')}</div>
@@ -2007,7 +2007,6 @@
             </div>
           </div>
           <div class="hero-big mono mt4">${esc(fmtMoney(pf.totalValue, base))}</div>
-          <div class="muted-hero mt4">净值更新同步计入账户余额与净资产，不影响日常收支报表</div>
           <div class="hero-grid">
             <div><div class="hero-stat-lbl">累计净投入</div><div class="hero-stat-val mono">${esc(fmtMoney(pf.totalCost, base))}</div></div>
             <div><div class="hero-stat-lbl">累计盈亏</div><div class="hero-stat-val mono">${esc(fmtMoney(pf.totalPL, base, { plus: true }))} (${pf.totalPL >= 0 ? '+' : ''}${pf.totalPLPct}%)</div></div>
@@ -2081,7 +2080,7 @@
             </select>
           </div>
           <div class="seg c3">${[['expense','支出报表','exp'],['income','收入报表','inc'],['summary','收支报表','']].map(([m,l,cls]) => `<button type="button" class="${r.mode === m ? `active ${cls}` : ''}" onclick="APP.setReportMode('${m}')">${l}</button>`).join('')}</div>
-          ${hasTax ? `<div class="row-between mt8" style="padding-top:8px;border-top:1px solid var(--border)"><span class="xs">${useTax ? '补税已从支出隐藏并自动冲减收入（净结余守恒）' : '原始口径：补税计入支出分类'}</span><button type="button" class="pill ${useTax ? 'inc' : ''}" style="cursor:pointer;flex-shrink:0" onclick="APP.toggleTaxOffset()">${useTax ? '🧾 补税抵收入 ✓' : '🧾 补税算支出'}</button></div>` : ''}
+          ${hasTax ? `<div class="row-between mt8" style="padding-top:8px;border-top:1px solid var(--border)"><span class="xs">${useTax ? '补税已从支出隐藏并抵减收入' : '补税按普通支出统计'}</span><button type="button" class="pill ${useTax ? 'inc' : ''}" style="cursor:pointer;flex-shrink:0" onclick="APP.toggleTaxOffset()">${useTax ? '🧾 补税抵收入 ✓' : '🧾 补税算支出'}</button></div>` : ''}
         </div>
         <div class="card">
           ${r.mode === 'summary' ? `<div class="grid2">
@@ -2121,8 +2120,8 @@
       const auth = getGhAuth(), catType = ui.catManageType, cats = state.categories[catType] || [];
       return `
         <div class="card">
-          <div class="h2">☁️ 私人云端数据库（GitHub 私有 Gist）</div>
-          <div class="sm mt4">与备菜助手同款安全架构：你的账本数据仅存在你私人的 Secret Gist 与本机浏览器中，公开仓库不含任何个人财务数据。</div>
+          <div class="h2">☁️ 私人云端同步</div>
+          <div class="sm mt4">数据仅存在你的私人云端与本机，支持双人自动同步。</div>
           <div class="row mt10 wrap"><span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>${hasE2eeKey() ? '<span class="pill inc">🔐 端到端加密</span>' : (syncLocked ? '<span class="pill exp">🔒 云端已加密·需口令</span>' : '')}${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}</div>
           <div class="row mt10"><button type="button" class="btn sm" onclick="APP.openModal('sync')">配置 / 同步私有云</button></div>
         </div>
@@ -2132,7 +2131,7 @@
           <input id="xlsx-file" type="file" accept=".xlsx" style="display:none" onchange="APP.onXlsxSelected(this)" />
           <input id="json-file" type="file" accept=".json" style="display:none" onchange="APP.onJsonSelected(this)" />
           <div class="mb8">
-            <button type="button" class="btn full sm" onclick="APP.openBatchImportModal()">🤖 批量导入 JSON（增量追加 · 适配 AI 识别）</button>
+            <button type="button" class="btn full sm" onclick="APP.openBatchImportModal()">🤖 批量导入（AI 记账）</button>
           </div>
           <div class="grid2">
             <button type="button" class="btn soft sm" onclick="document.getElementById('xlsx-file').click()">📊 导入随手记 Excel (.xlsx)</button>
@@ -2163,7 +2162,7 @@
               </div>
             </div>`).join('')}
         </div>
-        <div class="card red"><div class="row-between"><div><div class="h3 tx-exp">重置本地数据</div><div class="xs">仅清空当前浏览器中的账本，不影响已上传到 GitHub 私有 Gist 的云端数据。</div></div><button type="button" class="btn xs danger" onclick="APP.confirmResetLocal()">清空本地</button></div></div>
+        <div class="card red"><div class="row-between"><div><div class="h3 tx-exp">重置本地数据</div><div class="xs">仅清空本机数据，不影响已同步的云端账本。</div></div><button type="button" class="btn xs danger" onclick="APP.confirmResetLocal()">清空本地</button></div></div>
         <div class="row-between xs" style="padding:4px 6px 14px"><span>简账版本：${APP_VERSION}</span><button type="button" class="btn xs ghost" onclick="APP.forceRefreshApp()">🔄 强制刷新最新版本</button></div>`;
     }
 
@@ -2209,7 +2208,7 @@
                 <div><label class="lbl">转入账户</label>${accCardBtn(toAcc, 'toAccountId', 'transfer_to')}</div>
               </div>` : `
               <div class="mb8">
-                <div class="row-between mb4"><label class="lbl" style="margin:0">${e.type === 'expense' ? '支出账户' : '收入账户'}</label><span class="xs">按近期高频智能排序 · 点击切换</span></div>
+                <label class="lbl">${e.type === 'expense' ? '支出账户' : '收入账户'}</label>
                 ${accCardBtn(selAcc, 'accountId', e.type)}
               </div>`}
             <div class="amt-box mb8">
@@ -2239,7 +2238,6 @@
         const tkVal = (data && data.draftTk !== undefined) ? data.draftTk : '';
         const pVal = (data && data.draftPass !== undefined) ? data.draftPass : '';
         const pConf = (data && data.draftConf !== undefined) ? data.draftConf : '';
-        const modeLabel = e2eeStorageMode === 'idb-pbkdf2' ? 'IndexedDB 不可导出密钥' : (e2eeStorageMode === 'idb-wrapped' ? 'IndexedDB 设备密钥加密封装' : (e2eeStorageMode === 'memory' ? '仅本次会话内存有效' : ''));
         const card1 = (hasTk && !editingTk) ? `
           <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
             <div class="row-between">
@@ -2262,7 +2260,7 @@
               </div>
             </div>
             <input id="g-tk" type="${showTk ? 'text' : 'password'}" autocomplete="off" class="inp sm" placeholder="粘贴 ghp_... 或 github_pat_...（仅需勾选 gist 权限）" value="${esc(tkVal)}" />
-            <div class="xs mt6">${hasTk ? '同账号更换新 Token 不会影响已有加密口令或历史数据。' : '仅存在本机浏览器，负责读写你私人的 Secret Gist。'}</div>
+            <div class="xs mt6">${hasTk ? '更换新 Token 不会影响已有加密口令或历史数据。' : '仅保存在本机，用于连接你的私人云端账本。'}</div>
             ${hasTk ? `<button type="button" class="btn sm full mt8" onclick="APP.saveGhToken()">💾 保存新 Token</button>` : ''}
           </div>`;
 
@@ -2272,15 +2270,15 @@
               <span class="b tx-exp" style="font-size:12.5px">🔒 2. 输入共享加密口令解锁</span>
               <button type="button" class="btn xs ghost" onclick="APP.toggleSyncVis('showPass')">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
             </div>
-            <div class="xs mb6" style="color:var(--red-tx)">云端账本已开启端到端加密（本地数据未被改动），输入口令一次即可恢复双人自动同步：</div>
+            <div class="xs mb6" style="color:var(--red-tx)">云端账本已加密（本地数据未被改动），输入口令一次即可恢复自动同步：</div>
             <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="current-password" class="inp sm" placeholder="输入共享加密口令" value="${esc(pVal)}" />
             <button type="button" class="btn sm full mt8" onclick="APP.gistPull()">🔓 解锁并拉取云端账本</button>
           </div>` : ((hasKey && !editingPass) ? `
           <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
             <div class="row-between">
               <div style="min-width:0">
-                <div class="b tx-inc" style="font-size:12.5px">🔐 2. 账本内容加密 · 已启用</div>
-                <div class="xs mt4">${esc(modeLabel)} · 本机不存明文不回显；换 Token 无需改此口令。</div>
+                <div class="b tx-inc" style="font-size:12.5px">🔐 2. 账本加密 · 已开启</div>
+                <div class="xs mt4">${e2eeStorageMode === 'memory' ? '仅本次会话有效 · ' : ''}已开启云端加密（本机不存明文，换 Token 无需改密码）</div>
               </div>
               <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(true)">🔑 修改口令</button>
             </div>
@@ -2288,15 +2286,15 @@
           <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
             <div class="row-between">
               <div style="min-width:0">
-                <div class="b" style="font-size:12.5px">🔐 2. 账本内容加密（AES-256-GCM · 可选）</div>
-                <div class="xs mt4">当前为明文同步；开启后云端仅存密文，不丢历史数据。</div>
+                <div class="b" style="font-size:12.5px">🔐 2. 账本加密（可选）</div>
+                <div class="xs mt4">开启后云端仅存密文，不影响历史数据。</div>
               </div>
               <button type="button" class="btn xs soft" onclick="APP.toggleEditE2eePass(true)">🔐 开启加密</button>
             </div>
           </div>` : `
           <div class="card soft" style="padding:10px 12px;margin-bottom:10px">
             <div class="row-between mb6">
-              <span class="b" style="font-size:12.5px">🔐 2. ${hasKey ? '修改端到端加密口令' : '开启端到端加密'}</span>
+              <span class="b" style="font-size:12.5px">🔐 2. ${hasKey ? '修改加密口令' : '开启账本加密'}</span>
               <div class="row" style="gap:4px">
                 <button type="button" class="btn xs ghost" onclick="APP.toggleSyncVis('showPass')">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
                 <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(false)">取消</button>
@@ -2304,15 +2302,14 @@
             </div>
             <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm" placeholder="${hasKey ? '输入新加密口令（至少 6 位）' : '设置共享加密口令（至少 6 位）'}" value="${esc(pVal)}" />
             <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm mt6" placeholder="再次输入确认口令（防止打错）" value="${esc(pConf)}" />
-            <div class="xs mt6">${hasKey ? '将自动用旧密钥解密合并，再用新口令重加密上传（不动 GitHub Token）。' : '开启后将合并原云端明文并加密覆盖回原 Gist，历史数据一条不丢。'}</div>
-            <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令转为不可导出密钥存在本机，<b>忘记口令无法解密云端密文</b>，请存入 iPhone 密码本。</div>
+            <div class="xs mt6">${hasKey ? '将用新口令重新加密云端账本（不影响 GitHub Token）。' : '开启后将加密同步至云端，历史数据不会丢失。'}</div>
+            <div class="xs mt4" style="color:var(--amber-tx)">⚠️ <b>忘记口令无法解密云端数据</b>，请务必存入手机密码本。</div>
             <button type="button" class="btn sm full mt8" onclick="APP.gistPush()">🔐 ${hasKey ? '保存新口令并重加密上传' : '开启加密并上传云端'}</button>
           </div>`);
 
         return {
-          title: '☁️ GitHub 私有 Gist 云同步',
+          title: '☁️ 云端同步',
           body: `
-            <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">🔒 <b>双人无感自动同步</b>：1 号卡管云端通道（GitHub Token），2 号卡管内容加密（共享口令），两者完全独立、互不影响。</div>
             ${card1}
             ${card2}
             <div class="grid2 mt6"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${hasKey ? '加密' : ''}上传</button></div>
@@ -2321,6 +2318,8 @@
       },
       fx() {
         const usdToCny = round2((state.fx.audToCny / state.fx.audToUsd) * 100) / 100;
+        const fxSrcMap = { default: '默认', manual: '手动', live: '实时' };
+        const fxSrcLabel = fxSrcMap[state.fx.source] || (String(state.fx.source || '').includes('er-api') ? '实时' : state.fx.source);
         return {
           title: '💱 汇率设置与快速换算',
           body: `
@@ -2329,7 +2328,7 @@
               <div class="row-between mb8"><span class="b">基准汇率（以 1 AUD 计）</span><button type="button" class="btn xs soft" onclick="APP.fetchLiveFx()">🔄 获取实时汇率</button></div>
               <div class="grid2 mb8">${fld('1 AUD = ? CNY', `<input id="fx-rate-cny" type="number" step="0.0001" min="0.1" class="inp sm mono" value="${state.fx.audToCny}" />`)}${fld('1 AUD = ? USD', `<input id="fx-rate-usd" type="number" step="0.0001" min="0.05" class="inp sm mono" value="${state.fx.audToUsd}" />`)}</div>
               <button type="button" class="btn sm full" onclick="APP.saveManualFx()">保存汇率</button>
-              <div class="xs mt6">上次更新：${esc(state.fx.updatedAt)} · 来源：${esc(state.fx.source)}（折算 1 USD ≈ ${usdToCny} CNY）</div>
+              <div class="xs mt6">上次更新：${esc(state.fx.updatedAt)} · 来源：${esc(fxSrcLabel)}（折算 1 USD ≈ ${usdToCny} CNY）</div>
             </div>
             <div class="card" style="margin-bottom:0"><div class="b mb8">🧮 三币种实时换算器</div><div class="col" style="gap:8px">
               ${[['AUD', 100], ['CNY', round2(100 * state.fx.audToCny)], ['USD', round2(100 * state.fx.audToUsd)]].map(([c, v]) => `<div class="row"><span class="pill ${c.toLowerCase()}" style="min-width:52px;justify-content:center">${c}</span><input id="calc-${c.toLowerCase()}" type="number" step="0.01" class="inp sm flex1 mono" value="${v}" oninput="APP.calcFx('${c}', this.value)" /></div>`).join('')}
@@ -2362,7 +2361,7 @@
               <div><label class="lbl">转入账户</label>${renderAccCardBtn(tA, `APP.openAccountPicker('toAccountId', 'transfer_to', 'editTx')`, balances)}</div>
               <div class="grid2">${fld(`转出金额 (${curCode})`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${esc(amtVal)}" />`)}${fld(`转入实收 (${toCurCode})`, `<input id="etx-to-amt" type="number" step="0.01" class="inp mono" value="${esc(toAmtVal)}" />`)}</div>
             ` : `
-              <div><div class="row-between mb4"><label class="lbl" style="margin:0">账户</label><span class="xs">按近期高频智能排序 · 点击切换</span></div>${renderAccCardBtn(selAcc, `APP.openAccountPicker('accountId', '${scene}', 'editTx')`, balances)}</div>
+              <div><label class="lbl">账户</label>${renderAccCardBtn(selAcc, `APP.openAccountPicker('accountId', '${scene}', 'editTx')`, balances)}</div>
               ${fld(`金额 (${curCode})${isSigned ? '（正数增加，负数减少）' : ''}`, `<input id="etx-amt" type="number" step="0.01" class="inp mono" value="${esc(amtVal)}" />`)}
               ${!isSigned ? `<div class="grid2">${fld('一级分类', `<select id="etx-cat1" class="sel" onchange="APP.onEditTxCat1Change(this.value)">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === c1Name ? 'selected' : ''}>${esc(c.icon)} ${esc(c.name)}</option>`).join('')}</select>`)}${fld('二级分类', `<select id="etx-cat2" class="sel">${((c1Obj && c1Obj.children) || []).map(sub => `<option value="${esc(sub)}" ${sub === c2Name ? 'selected' : ''}>${esc(getSubCatIcon(tx.type, c1Name, sub))} ${esc(sub)}</option>`).join('')}</select>`)}</div>` : ''}
             `}
@@ -2397,10 +2396,10 @@
                 ${fld(`已还本金（含首付）(${curCode})`, `<input id="acc-prop-prin" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" placeholder="首付 + 已还贷款本金" value="${esc(dv('draftPropPrin', eps ? eps.paidPrincipalTotal : ''))}" />`)}
                 ${fld(`已付利息 (${curCode})`, `<input id="acc-prop-intr" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" placeholder="累计已付贷款利息" value="${esc(dv('draftPropIntr', eps ? eps.paidInterestTotal : ''))}" />`)}
               </div>
-              <div class="xs">💡 <b>累计投入</b> = 已还本金（含首付）+ 已付利息；<b>房产净值</b> = 房屋估值 − 剩余房贷；<b>累计收益</b> = 房产净值 − 累计投入（修改不改动任何银行卡余额）。</div>
-            ` : fld(acc ? (curGrp === 'invest' && curMode === 'holdings' ? `可用现金余额 (${curCode}) · 修改即平账` : `当前账面余额 (${curCode}) · 修改即平账`) : (curGrp === 'invest' && curMode === 'holdings' ? '初始可用现金（可选，股票持仓创建后添加）' : '初始余额（可选，欠款可填负数）'),
+              <div class="xs">💡 房产净值 = 房屋估值 − 剩余房贷；累计收益 = 房产净值 −（已还本金 + 已付利息）。</div>
+            ` : fld(acc ? (curGrp === 'invest' && curMode === 'holdings' ? `可用现金余额 (${curCode})` : `当前余额 (${curCode})`) : (curGrp === 'invest' && curMode === 'holdings' ? '初始可用现金（可选）' : '初始余额（可选，欠款可填负数）'),
               `<input id="acc-bal" type="number" step="0.01" class="inp mono" value="${esc(dv('draftBal', acc ? curBal : 0))}" />`,
-              acc ? `原账面余额：${esc(fmtMoney(curBal, acc.currency))}。如果修改上方数字，保存时会自动生成一条「余额变更」记录。` : '')}
+              acc ? `原余额：${esc(fmtMoney(curBal, acc.currency))}（修改即平账）` : '')}
             ${acc ? `<label class="row" style="font-size:13px"><input id="acc-arch" type="checkbox" ${acc.archived ? 'checked' : ''} /><span>归档此账户（隐藏且不计入总资产）</span></label>` : ''}
             <div class="row mt6">${acc ? `<button type="button" class="btn danger flex1" onclick="APP.deleteAccount('${esc(acc.id)}')">删除账户</button>` : ''}<button type="button" class="btn flex1" onclick="APP.saveAccount('${esc(acc ? acc.id : '')}')">保存</button></div>
           </div>`,
@@ -2446,7 +2445,7 @@
             <div class="card soft"><div class="sm">当前记录可用现金 (${acc.currency})</div><div class="h2 mono mt4">${esc(fmtMoney(curCash, acc.currency))}</div></div>
             ${fld('更新方式', `<div class="seg c2"><button type="button" class="${mode === 'interest' ? 'active inc' : ''}" onclick="APP.setBrokerCashMode('interest')">💰 差额记为利息/分红</button><button type="button" class="${mode === 'adjust' ? 'active' : ''}" onclick="APP.setBrokerCashMode('adjust')">⚖️ 仅调整本金余额</button></div>`)}
             ${mode === 'interest' ? fld('收益分类', `<select id="broker-cash-cat" class="sel sm"><option value="利息收入" ${(data.subCat || '利息收入') === '利息收入' ? 'selected' : ''}>🏦 利息收入（现金利息）</option><option value="理财收入" ${data.subCat === '理财收入' ? 'selected' : ''}>📈 理财收入（股息分红）</option></select>`) : ''}
-            ${fld(`输入当前实际可用现金余额 (${acc.currency})`, `<input id="broker-cash-inp" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${esc(data.draftVal !== undefined ? data.draftVal : curCash)}" />`, mode === 'interest' ? '现金增加的差额会自动生成一笔「其他收入」，同时计入该投资账户的累计收益和你的收入报表。' : '仅做余额平账（适合首次填入现金或修正本金，不计入收益）。')}
+            ${fld(`输入当前实际可用现金余额 (${acc.currency})`, `<input id="broker-cash-inp" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${esc(data.draftVal !== undefined ? data.draftVal : curCash)}" />`, mode === 'interest' ? '差额将计入投资收益与收入报表。' : '仅调整现金余额，不计入收益。')}
             ${fld('备注（可选）', `<input id="broker-cash-note" type="text" class="inp sm" placeholder="${mode === 'interest' ? '例如 闲置美元利息 / QQQ分红' : '例如 初始券商现金'}" value="${esc(data.draftNote || '')}" />`)}
             <button type="button" class="btn full" onclick="APP.saveBrokerCash('${esc(acc.id)}')">保存现金余额</button>
           </div>`,
@@ -2461,7 +2460,7 @@
             <div class="card soft"><div class="row-between"><div><div class="xs">当前房产净值 (${acc.currency})</div><div class="h2 mono mt4">${esc(fmtMoney(ps.equity, acc.currency))}</div></div><div style="text-align:right"><div class="xs">累计收益</div><div class="b mono mt4 ${plClass(ps.pl)}">${esc(fmtMoney(ps.pl, acc.currency, { plus: true }))} (${ps.pl >= 0 ? '+' : ''}${ps.plPct}%)</div></div></div></div>
             <div class="grid2">${fld(`当前房屋估值 (${acc.currency})`, `<input id="pval-market" type="number" step="100" min="0" inputmode="decimal" class="inp mono" value="${ps.propertyValue}" />`)}${fld(`当前剩余房贷 (${acc.currency})`, `<input id="pval-mort" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" value="${ps.mortgage}" />`)}</div>
             <div class="grid2">${fld('已还本金（含首付）', `<input id="pval-prin" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" value="${ps.paidPrincipalTotal}" />`)}${fld('已付利息', `<input id="pval-intr" type="number" step="0.01" min="0" inputmode="decimal" class="inp sm mono" value="${ps.paidInterestTotal}" />`)}</div>
-            <div class="xs">💡 净值变动会自动在本房产账户下记录一笔「净值更新」流水（不影响记账首页与月/季/年收支报表）。</div>
+            <div class="xs">💡 仅更新房产净值，不影响日常收支报表。</div>
             <button type="button" class="btn full" onclick="APP.savePropertyVal('${esc(acc.id)}')">保存最新估值与房贷</button>
           </div>`,
         };
@@ -2478,7 +2477,7 @@
             <div class="grid2">${fld(`还本金 (${acc.currency} · 不算支出)`, `<input id="mpay-prin" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" placeholder="如 4000" />`)}${fld(`还利息 (${acc.currency} · 可选)`, `<input id="mpay-int" type="number" step="0.01" min="0" inputmode="decimal" class="inp mono" value="0" />`)}</div>
             ${fld('时间', `<input id="mpay-date" type="datetime-local" class="inp sm" value="${esc(toDatetimeLocal(nowDateTimeStr()))}" />`)}
             ${fld('备注（可选）', `<input id="mpay-note" type="text" class="inp sm" placeholder="例如 12月还房贷" />`)}
-            <div class="xs">💡 <b>还本金</b>将记为「银行卡 → 房产账户」转账并直接扣减剩余房贷，<b>不计入月度消费支出</b>；若填了还利息，仅利息部分记为「居家生活 → 房贷」支出。</div>
+            <div class="xs">💡 还本金不计入消费支出，若填利息则计入房贷支出。</div>
             <button type="button" class="btn full" onclick="APP.executeMortgagePay('${esc(acc.id)}')">确认还贷</button>
           </div>`,
         };
@@ -2489,13 +2488,13 @@
         return {
           title: `📊 更新当前净值 · ${acc.name}`,
           body: `<div class="card soft"><div class="sm">当前账户余额 (${acc.currency})</div><div class="h2 mono mt4">${esc(fmtMoney(curVal, acc.currency))}</div></div>
-            <div class="col" style="gap:10px">${fld(`输入最新账户总净值 / 市值 (${acc.currency})`, `<input id="val-market" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${curVal}" />`, '保存后会自动生成一笔「净值更新」记录并同步更新该账户余额（仅在本账户流水内可见，不会出现在首页记账流水或月/季/年报表中）。')}<button type="button" class="btn full" onclick="APP.saveValuation('${esc(acc.id)}')">保存最新净值</button></div>`,
+            <div class="col" style="gap:10px">${fld(`输入最新账户总净值 / 市值 (${acc.currency})`, `<input id="val-market" type="number" step="0.01" inputmode="decimal" class="inp mono" value="${curVal}" />`, '仅更新账户净值，不影响日常收支报表。')}<button type="button" class="btn full" onclick="APP.saveValuation('${esc(acc.id)}')">保存最新净值</button></div>`,
         };
       },
       finnhub() {
         return {
           title: '🔑 美股实时行情配置 (Finnhub)',
-          body: `<div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>本机隔离存储</b>：API Key 仅存在你当前浏览器，上传私有 Gist 或导出 JSON 均自动过滤，绝不外泄。</div>
+          body: `<div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 Key 仅保存在当前设备，用于刷新美股实时价格。</div>
             <div class="sm mb8">免费获取方式（约 10 秒）：打开 <a href="https://finnhub.io/register" target="_blank" rel="noopener" style="color:var(--primary);font-weight:700">finnhub.io</a> 注册免费账号，复制 Dashboard 上的 API Key 粘贴到下方即可支持一键刷新美股 & ETF（如 NVDA、VOO、QQQ、AAPL）实时价格。</div>
             ${fld('Finnhub API Key', `<input id="fh-key" type="password" class="inp" placeholder="粘贴你的 Finnhub API Key（留空则清除）" value="${esc(getFinnhubKey())}" />`)}
             <div class="grid2 mt12"><button type="button" class="btn ghost" onclick="APP.closeModal()">取消</button><button type="button" class="btn" onclick="APP.saveFinnhubKey()">保存并刷新股价</button></div>`,
@@ -2549,13 +2548,13 @@
         return {
           title: '📝 补录历史月度投资收益',
           body: `<div class="col" style="gap:10px">
-            <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 仅用于完善历史收益曲线与月度报表，<b>不会修改你当前的账户余额</b>。美股账户在每次刷新股价或加减仓时也会自动沉淀当月快照。</div>
+            <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 仅补齐历史收益曲线，<b>不会修改当前账户余额</b>。</div>
             <div class="grid2">
               ${fld('投资账户', `<select id="snap-acc" class="sel sm" onchange="APP.onSnapFormChange()">${accOpts(investAccs, acc.id, a => `${esc(a.name)} [${a.currency}]`)}</select>`)}
               ${fld('历史月份', `<input id="snap-month" type="month" max="${esc(shiftMonth(curM, -1))}" class="inp sm" value="${esc(defM)}" onchange="APP.onSnapFormChange()" />`)}
             </div>
             ${fld('补录方式', `<div class="seg c2"><button type="button" class="${mode === 'value' ? 'active' : ''}" onclick="APP.setSnapMode('value')">📊 按月末总市值</button><button type="button" class="${mode === 'pl' ? 'active' : ''}" onclick="APP.setSnapMode('pl')">💰 按当月盈亏额</button></div>`)}
-            ${fld(mode === 'value' ? `该月末账户总市值 (${acc.currency})` : `该月实际盈亏金额 (${acc.currency}，亏损填负数)`, `<input id="snap-val" type="number" step="0.01" inputmode="decimal" class="inp mono" placeholder="${mode === 'value' ? '例如 52500.00' : '例如 1200 或 -350'}" value="${esc(defVal)}" />`, mode === 'value' ? '填该月末包含现金与持仓的总市值（房产填净值），系统会自动剔除本金转入/转出算出当月盈亏。' : '直接记录该月赚了或亏了多少钱，后续月份自动衔接守恒。')}
+            ${fld(mode === 'value' ? `该月末账户总市值 (${acc.currency})` : `该月实际盈亏金额 (${acc.currency}，亏损填负数)`, `<input id="snap-val" type="number" step="0.01" inputmode="decimal" class="inp mono" placeholder="${mode === 'value' ? '例如 52500.00' : '例如 1200 或 -350'}" value="${esc(defVal)}" />`, mode === 'value' ? '填该月末账户总市值（房产填净值）。' : '直接填该月实际盈亏金额。')}
             ${fld('备注（可选）', `<input id="snap-note" type="text" class="inp sm" placeholder="例如 10月券商月结单" value="${esc(defNote)}" />`)}
             <button type="button" class="btn full" onclick="APP.saveInvestSnapshot()">保存月度快照</button>
             ${accSnaps.length ? `<div class="mt4" style="border:1px solid var(--border);border-radius:10px;overflow:hidden">
@@ -2573,9 +2572,9 @@
         if (bi.step === 'input') {
           const promptTxt = bi.showPrompt ? buildAiBatchPrompt() : '';
           return {
-            title: '🤖 批量导入 JSON（增量追加）',
+            title: '🤖 批量导入（AI 记账）',
             body: `<div class="col" style="gap:10px">
-              <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 把小票/账单截图发给 AI 生成 JSON 后，<b>直接粘贴文本或上传 .json 文件</b>，即可在预览中逐条检查、修改并<b>增量追加</b>（绝不覆盖已有账本）。</div>
+              <div class="card green" style="padding:9px 11px;font-size:12px;color:var(--green-tx)">💡 把小票或账单截图发给 AI 生成 JSON 后，粘贴或上传文件即可预览并<b>增量导入</b>，不会覆盖已有记录。</div>
               <input id="batch-json-file" type="file" accept=".json,.txt,application/json" style="display:none" onchange="APP.onBatchJsonFile(this)" />
               <div class="row wrap" style="gap:6px">
                 <button type="button" class="btn xs soft" onclick="APP.copyAiBatchPrompt()">✨ 复制 AI 提示词</button>
@@ -2583,7 +2582,7 @@
                 <button type="button" class="btn xs ghost" onclick="document.getElementById('batch-json-file').click()">📂 上传 .json 文件</button>
               </div>
               ${bi.showPrompt ? `<div class="card soft" style="padding:8px 10px;margin:0"><div class="xs b mb4">已按你当前的账户与分类自动生成（可发给 ChatGPT / Gemini + 账单截图）：</div><textarea readonly rows="6" class="inp sm mono" style="font-size:11px;background:#fff" onclick="this.select()">${esc(promptTxt)}</textarea></div>` : ''}
-              ${fld('粘贴 JSON 内容（自动去除 ```json 代码块与多余说明文字）', `<textarea id="batch-raw-inp" rows="7" class="inp sm mono" placeholder='[{"type":"expense","date":"2026-12-27 12:30","amount":45.8,"account":"储蓄账户","cat1":"食品酒水","cat2":"早午晚餐","note":"Coles"}]' oninput="APP.onBatchRawInput(this.value)">${esc(bi.rawText || '')}</textarea>`)}
+              ${fld('粘贴 AI 生成的 JSON', `<textarea id="batch-raw-inp" rows="7" class="inp sm mono" placeholder='[{"type":"expense","date":"2026-12-27 12:30","amount":45.8,"account":"储蓄账户","cat1":"食品酒水","cat2":"早午晚餐","note":"Coles"}]' oninput="APP.onBatchRawInput(this.value)">${esc(bi.rawText || '')}</textarea>`)}
               <div class="row mt4">
                 <button type="button" class="btn ghost" style="flex:1" onclick="APP.clearBatchInput()">清空</button>
                 <button type="button" class="btn" style="flex:2" onclick="APP.parseBatchJson()">🔍 解析并预览</button>
@@ -3001,7 +3000,7 @@
 
       openAccountModal(id) { const acc = id ? getAccountById(id) : null; this.openModal('account', { id, icon: acc ? (acc.icon || defaultAccountIcon(acc.group)) : '🏦' }); },
       toggleIncludeProperty() { state.includePropertyInTotals = state.includePropertyInTotals === false; stampMeta('settingsUpdatedAt'); commit(state.includePropertyInTotals ? '总资产已包含房产净值' : '已切换为纯流动金融资产视图', false); },
-      toggleTaxOffset() { state.taxOffsetIncome = state.taxOffsetIncome === false; stampMeta('settingsUpdatedAt'); commit(state.taxOffsetIncome ? '🧾 已切换：补税冲减收入（不计入日常消费）' : '🧾 已切换：补税计入支出（原始口径）', false); },
+      toggleTaxOffset() { state.taxOffsetIncome = state.taxOffsetIncome === false; stampMeta('settingsUpdatedAt'); commit(state.taxOffsetIncome ? '🧾 已切换：补税抵减收入' : '🧾 已切换：补税按普通支出统计', false); },
       jumpToReportTax() {
         const r = ui.report, pKey = r.granularity === 'month' ? r.monthKey : (r.granularity === 'quarter' ? r.quarterKey : r.yearKey);
         ui.tab = 'home'; if (r.granularity === 'month') ui.homeMonth = pKey;
