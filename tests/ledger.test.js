@@ -1480,8 +1480,20 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     assert.ok(!cloudContent.includes('LEGACY_SECRET_NOTE'), 'Ciphertext must hide legacy notes');
     assert.ok(!cloudContent.includes('DEVICE_A_NOTE'), 'Ciphertext must hide new notes');
     assert.ok(!cloudContent.includes('MyFamilyPass2026'), 'Passphrase must never appear in cloud payload');
+    assert.equal(devA.window.localStorage.getItem(devA.T.E2EE_PASS_KEY), null, 'Plaintext passphrase MUST NOT be stored in localStorage');
+    assert.equal(devA.T.hasE2eeKey(), true);
     assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_legacy'), 'Backward-compatible merge preserved legacy tx');
     assert.ok(devA.T.state.transactions.some(t => t.id === 'tx_a'));
+
+    // Reopening sync modal MUST NEVER echo saved passphrase or token back into DOM!
+    devA.APP.openModal('sync');
+    const syncHtml = devA.document.getElementById('modal-root').innerHTML;
+    assert.ok(!syncHtml.includes('MyFamilyPass2026'), 'Saved passphrase must NEVER be echoed in sync modal');
+    assert.ok(!syncHtml.includes('ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'Saved token must NEVER be echoed in sync modal');
+    assert.equal(devA.$('g-e2ee'), null, 'Password input is hidden until user explicitly clicks Modify');
+    devA.APP.toggleEditE2eePass(true);
+    assert.equal(devA.$('g-e2ee').value, '', 'Modify password input starts strictly empty');
+    devA.APP.closeModal();
 
     // Verify tamper detection rejects modified ciphertext
     const tampered = JSON.stringify({ ...parsedCloud, ct: 'AAAA' + parsedCloud.ct.slice(4) });
@@ -1502,7 +1514,7 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     devB.$('g-e2ee').value = 'WrongPass999';
     await devB.APP.gistPull();
     assert.ok(devB.toast().includes('口令错误'));
-    assert.equal(devB.T.getE2eePass(), '', 'Failed unlock rolls back wrong passphrase');
+    assert.equal(devB.T.hasE2eeKey(), false, 'Failed unlock rolls back wrong passphrase');
 
     // Correct passphrase on Device B unlocks, merges tx_b + tx_a + tx_legacy, and syncs encrypted!
     devB.$('g-e2ee').value = 'MyFamilyPass2026';
@@ -1512,8 +1524,9 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     assert.ok(devB.T.isEncryptedEnvelope(JSON.parse(cloudContent)));
     assert.ok(devB.$('sync-btn').textContent.includes('加密同步'));
 
-    // 4. Passphrase rotation on Device A (old pass -> new pass) seamlessly decrypts old cloud & re-encrypts with new pass
+    // 4. Passphrase rotation on Device A (via Modify button -> old CryptoKey decrypts old cloud & re-encrypts with new pass)
     devA.APP.openModal('sync');
+    devA.APP.toggleEditE2eePass(true);
     devA.$('g-e2ee').value = 'RotatedSecret888';
     devA.$('g-e2ee-confirm').value = 'RotatedSecret888';
     await devA.APP.gistPush();
@@ -1521,6 +1534,14 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     assert.equal(unpackedNew.encrypted, true);
     assert.equal(unpackedNew.data.transactions.length, 3);
     await assert.rejects(() => devA.T.unpackCloudContent(cloudContent, 'MyFamilyPass2026'), /口令错误/);
+
+    // 5. Legacy localStorage passphrase auto-migrates and gets wiped on boot!
+    const devC = await loadApp({ storage: { simple_ledger_e2ee_pass: 'RotatedSecret888' } });
+    try {
+      await devC.T.ensureE2eeLoaded();
+      assert.equal(devC.T.hasE2eeKey(), true, 'Legacy passphrase migrated into non-extractable CryptoKey');
+      assert.equal(devC.window.localStorage.getItem('simple_ledger_e2ee_pass'), null, 'Legacy plaintext passphrase wiped from localStorage');
+    } finally { devC.close(); }
     assert.equal(devA.errors.length, 0);
     assert.equal(devB.errors.length, 0);
   } finally {

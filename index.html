@@ -243,7 +243,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.28-r1';
+    const APP_VERSION = '2026.12.28-r2';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -252,6 +252,7 @@
     const DIRTY_KEY = 'simple_ledger_gh_dirty';
     const FINNHUB_KEY = 'simple_ledger_finnhub_key';
     const E2EE_PASS_KEY = 'simple_ledger_e2ee_pass';
+    const E2EE_IDB_NAME = 'simple_ledger_keystore_v1';
     const E2EE_TAG = 'simple-ledger-e2ee-v1';
     const E2EE_ITER = 200000;
     const GIST_FILENAME = 'simple_ledger_sync_data.json';
@@ -402,8 +403,6 @@
     });
     const getFinnhubKey = () => (localStorage.getItem(FINNHUB_KEY) || '').trim();
     const setFinnhubKey = k => { const v = String(k || '').trim(); v ? localStorage.setItem(FINNHUB_KEY, v) : localStorage.removeItem(FINNHUB_KEY); };
-    const getE2eePass = () => (localStorage.getItem(E2EE_PASS_KEY) || '').trim();
-    const setE2eePass = p => { const v = String(p || '').trim(); v ? localStorage.setItem(E2EE_PASS_KEY, v) : localStorage.removeItem(E2EE_PASS_KEY); };
     const BAN_KEYS = { token:1, ghToken:1, githubToken:1, gistToken:1, secret:1, auth:1, gist:1, sync:1, pat:1, finnhubKey:1, apiKey:1, passphrase:1, e2eePass:1, password:1 };
     function sanitizeForCloud(obj) {
       if (!obj || typeof obj !== 'object') return obj;
@@ -420,8 +419,9 @@
       return str;
     }
 
-    // 3B. OPTIONAL END-TO-END ENCRYPTION (WEB CRYPTO AES-256-GCM + PBKDF2-SHA256)
+    // 3B. OPTIONAL END-TO-END ENCRYPTION (AES-256-GCM + NON-EXTRACTABLE INDEXEDDB CRYPTOKEY)
     const isEncryptedEnvelope = o => Boolean(o && typeof o === 'object' && o.__encrypted === E2EE_TAG && typeof o.ct === 'string' && typeof o.salt === 'string' && typeof o.iv === 'string');
+    const getWebCrypto = () => (typeof crypto !== 'undefined' && crypto && crypto.subtle ? crypto : (window && window.crypto && window.crypto.subtle ? window.crypto : null));
     function bytesToB64(bytes) {
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -433,35 +433,130 @@
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out;
     }
-    async function deriveE2eeKey(passphrase, salt, iter, usages) {
-      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
-      if (!c || !c.subtle) throw new Error('当前环境不支持 Web Crypto 加密，请通过 HTTPS 打开');
-      const baseKey = await c.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+    async function importPbkdf2Key(passphrase) {
+      const c = getWebCrypto();
+      if (!c) throw new Error('当前环境不支持 Web Crypto 加密，请通过 HTTPS 打开');
+      return c.subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+    }
+    async function deriveE2eeKey(keyOrPass, salt, iter, usages) {
+      const c = getWebCrypto();
+      if (!c) throw new Error('当前环境不支持 Web Crypto 加密，请通过 HTTPS 打开');
+      const baseKey = typeof keyOrPass === 'string' ? await importPbkdf2Key(keyOrPass) : keyOrPass;
       return c.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, baseKey, { name: 'AES-GCM', length: 256 }, false, usages);
     }
-    async function encryptCloudPayload(plainJsonStr, passphrase) {
-      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
+    async function encryptCloudPayload(plainJsonStr, keyOrPass) {
+      const c = getWebCrypto();
       const salt = c.getRandomValues(new Uint8Array(16)), iv = c.getRandomValues(new Uint8Array(12));
-      const key = await deriveE2eeKey(passphrase, salt, E2EE_ITER, ['encrypt']);
+      const key = await deriveE2eeKey(keyOrPass, salt, E2EE_ITER, ['encrypt']);
       const ctBuf = await c.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plainJsonStr));
       return JSON.stringify({ __encrypted: E2EE_TAG, kdf: 'PBKDF2-SHA256', iter: E2EE_ITER, salt: bytesToB64(salt), iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ctBuf)) });
     }
-    async function unpackCloudContent(contentStr, passphrase, fallbackPass = '') {
+    async function unpackCloudContent(contentStr, keyOrPass, fallbackKeyOrPass = null) {
       const parsed = JSON.parse(contentStr);
       if (!isEncryptedEnvelope(parsed)) return { data: sanitizeForCloud(parsed), encrypted: false };
-      const tryList = [passphrase, fallbackPass].filter((p, i, arr) => p && arr.indexOf(p) === i);
+      const tryList = [keyOrPass, fallbackKeyOrPass].filter((k, i, arr) => Boolean(k) && arr.indexOf(k) === i);
       if (!tryList.length) { const e = new Error('云端账本已开启端到端加密，请在「☁️ 同步」中输入共享口令解锁'); e.code = 'E2EE_REQUIRED'; throw e; }
       const salt = b64ToBytes(parsed.salt), iv = b64ToBytes(parsed.iv), ct = b64ToBytes(parsed.ct);
       const iter = Number(parsed.iter) >= 10000 ? Number(parsed.iter) : E2EE_ITER;
-      const c = (typeof crypto !== 'undefined' && crypto) || (window && window.crypto);
-      for (const p of tryList) {
+      const c = getWebCrypto();
+      for (const k of tryList) {
         try {
-          const key = await deriveE2eeKey(p, salt, iter, ['decrypt']);
-          const ptBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+          const aesKey = await deriveE2eeKey(k, salt, iter, ['decrypt']);
+          const ptBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct);
           return { data: sanitizeForCloud(JSON.parse(new TextDecoder().decode(ptBuf))), encrypted: true };
         } catch (err) {}
       }
       const e = new Error('加密口令错误，无法解密云端账本'); e.code = 'E2EE_WRONG_PASS'; throw e;
+    }
+
+    // Non-extractable keystore in IndexedDB (never stores plaintext password in localStorage)
+    let e2eeKey = null, e2eeStorageMode = '', e2eeLoadPromise = null;
+    const hasE2eeKey = () => Boolean(e2eeKey);
+    const getE2eeStorageMode = () => e2eeStorageMode;
+    function idbOpen() {
+      return new Promise((resolve, reject) => {
+        if (typeof indexedDB === 'undefined') return reject(new Error('no-idb'));
+        const req = indexedDB.open(E2EE_IDB_NAME, 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('keys')) req.result.createObjectStore('keys'); };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error || new Error('idb-open-err'));
+      });
+    }
+    async function idbOp(mode, fn) {
+      const db = await idbOpen();
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('keys', mode), req = fn(tx.objectStore('keys'));
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      } finally { db.close(); }
+    }
+    async function saveE2eePassphrase(passphrase) {
+      const clean = String(passphrase || '').trim();
+      try { localStorage.removeItem(E2EE_PASS_KEY); } catch (e) {}
+      if (!clean) {
+        e2eeKey = null; e2eeStorageMode = '';
+        try { await idbOp('readwrite', s => s.delete('e2ee')); } catch (e) {}
+        return '';
+      }
+      const baseKey = await importPbkdf2Key(clean);
+      e2eeKey = baseKey;
+      // Path A: store non-extractable PBKDF2 CryptoKey directly in IndexedDB + verify read-back
+      try {
+        await idbOp('readwrite', s => s.put({ kind: 'pbkdf2', key: baseKey }, 'e2ee'));
+        const check = await idbOp('readonly', s => s.get('e2ee'));
+        if (check && check.key) {
+          await deriveE2eeKey(check.key, new Uint8Array(16), 1, ['encrypt']);
+          e2eeKey = check.key; e2eeStorageMode = 'idb-pbkdf2'; return e2eeStorageMode;
+        }
+      } catch (e) {}
+      // Path B: Safari/WebKit fallback — wrap passphrase bytes with non-extractable AES-256-GCM device key in IndexedDB
+      try {
+        const c = getWebCrypto();
+        const wrapKey = await c.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+        const iv = c.getRandomValues(new Uint8Array(12));
+        const ctBuf = await c.subtle.encrypt({ name: 'AES-GCM', iv }, wrapKey, new TextEncoder().encode(clean));
+        await idbOp('readwrite', s => s.put({ kind: 'wrapped', wrapKey, iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ctBuf)) }, 'e2ee'));
+        const check = await idbOp('readonly', s => s.get('e2ee'));
+        if (check && check.wrapKey && check.ct) {
+          await c.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(check.iv) }, check.wrapKey, b64ToBytes(check.ct));
+          e2eeStorageMode = 'idb-wrapped'; return e2eeStorageMode;
+        }
+      } catch (e) {}
+      // Path C: in-memory non-extractable CryptoKey only (zero plaintext persisted anywhere)
+      e2eeStorageMode = 'memory';
+      return e2eeStorageMode;
+    }
+    async function restoreE2eeKeyObj(prevKey, prevMode, prevRec = null) {
+      e2eeKey = prevKey || null; e2eeStorageMode = prevMode || '';
+      if (!prevKey) { try { await idbOp('readwrite', s => s.delete('e2ee')); } catch (e) {} }
+      else if (prevRec) { try { await idbOp('readwrite', s => s.put(prevRec, 'e2ee')); } catch (e) {} }
+    }
+    function ensureE2eeLoaded() {
+      if (e2eeLoadPromise) return e2eeLoadPromise;
+      e2eeLoadPromise = (async () => {
+        // Auto-migrate any legacy plaintext localStorage passphrase from r1 -> non-extractable IndexedDB key & wipe localStorage!
+        const legacy = (localStorage.getItem(E2EE_PASS_KEY) || '').trim();
+        if (legacy) {
+          await saveE2eePassphrase(legacy);
+          return;
+        }
+        try {
+          const rec = await idbOp('readonly', s => s.get('e2ee'));
+          if (!rec) return;
+          if (rec.kind === 'pbkdf2' && rec.key) {
+            await deriveE2eeKey(rec.key, new Uint8Array(16), 1, ['encrypt']);
+            e2eeKey = rec.key; e2eeStorageMode = 'idb-pbkdf2';
+          } else if (rec.kind === 'wrapped' && rec.wrapKey && rec.ct) {
+            const c = getWebCrypto();
+            const ptBuf = await c.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(rec.iv) }, rec.wrapKey, b64ToBytes(rec.ct));
+            e2eeKey = await importPbkdf2Key(new TextDecoder().decode(ptBuf));
+            e2eeStorageMode = 'idb-wrapped';
+          }
+        } catch (e) {}
+      })();
+      return e2eeLoadPromise;
     }
 
     // 4. STATE MANAGEMENT, PERSISTENCE & TWO-PERSON MERGE
@@ -1601,7 +1696,7 @@
     function updateSyncButton() {
       const auth = getGhAuth(), el = $('sync-btn');
       if (!el) return;
-      const enc = Boolean(getE2eePass());
+      const enc = hasE2eeKey();
       el.innerHTML = !auth.token ? '☁️ 同步'
         : (syncLocked ? '<span class="cloud-dot err"></span>🔒 需口令'
         : (syncInFlight ? '<span class="cloud-dot busy"></span>同步中'
@@ -2028,7 +2123,7 @@
         <div class="card">
           <div class="h2">☁️ 私人云端数据库（GitHub 私有 Gist）</div>
           <div class="sm mt4">与备菜助手同款安全架构：你的账本数据仅存在你私人的 Secret Gist 与本机浏览器中，公开仓库不含任何个人财务数据。</div>
-          <div class="row mt10 wrap"><span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>${getE2eePass() ? '<span class="pill inc">🔐 端到端加密</span>' : (syncLocked ? '<span class="pill exp">🔒 云端已加密·需口令</span>' : '')}${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}</div>
+          <div class="row mt10 wrap"><span class="pill ${auth.token ? 'inc' : ''}">${auth.token ? '🔒 已配置 Token' : '未连接云端'}</span>${hasE2eeKey() ? '<span class="pill inc">🔐 端到端加密</span>' : (syncLocked ? '<span class="pill exp">🔒 云端已加密·需口令</span>' : '')}${auth.last ? `<span class="xs">上次同步: ${esc(auth.last)}</span>` : ''}</div>
           <div class="row mt10"><button type="button" class="btn sm" onclick="APP.openModal('sync')">配置 / 同步私有云</button></div>
         </div>
         <div class="card">
@@ -2138,25 +2233,42 @@
         };
       },
       sync(data) {
-        const auth = getGhAuth(), pass = getE2eePass(), showPass = Boolean(data && data.showPass);
-        const tkVal = (data && data.draftTk !== undefined) ? data.draftTk : auth.token;
-        const pVal = (data && data.draftPass !== undefined) ? data.draftPass : pass;
+        const auth = getGhAuth(), hasKey = hasE2eeKey(), editingPass = Boolean(data && data.editingPass), showPass = Boolean(data && data.showPass);
+        const tkVal = (data && data.draftTk !== undefined) ? data.draftTk : '';
+        const pVal = (data && data.draftPass !== undefined) ? data.draftPass : '';
         const pConf = (data && data.draftConf !== undefined) ? data.draftConf : '';
+        const modeLabel = e2eeStorageMode === 'idb-pbkdf2' ? 'IndexedDB 不可导出密钥' : (e2eeStorageMode === 'idb-wrapped' ? 'IndexedDB 设备密钥加密封装' : (e2eeStorageMode === 'memory' ? '仅本次会话内存有效' : ''));
         return {
           title: '☁️ GitHub 私有 Gist 云同步',
           body: `
-            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>私人数据隔离 + 双人无感自动同步 + 端到端加密</b><br/>• 两台设备填入相同的 Token（及加密口令）后，<b>打开/切回前台</b>自动拉取解密，<b>记账后约 1 秒</b>自动合并加密上传。<br/>• 100% 向后兼容：不填口令保持明文同步；填入口令后自动用 <b>AES-256-GCM</b> 加密覆盖原 Gist，历史数据一条不丢。</div>
+            <div class="card green" style="padding:10px 12px;font-size:12px;color:var(--green-tx)">🔒 <b>私人数据隔离 + 双人无感自动同步 + 端到端加密</b><br/>• 两台设备填入相同的 Token（及加密口令）后，<b>打开/切回前台</b>自动拉取解密，<b>记账后约 1 秒</b>自动合并加密上传。<br/>• 100% 向后兼容：填入口令后自动用 <b>AES-256-GCM</b> 加密覆盖原 Gist；口令转为不可导出密钥存在本机 IndexedDB，<b>绝不存明文密码、绝不回显</b>。</div>
             ${syncLocked ? `<div class="card red" style="padding:9px 11px;font-size:12px;color:var(--red-tx)">🔒 <b>云端账本已开启端到端加密</b>：请在下方输入共享加密口令并点「🔄 立即拉取 / 绑定」解锁同步（本地数据未被改动）。</div>` : ''}
-            ${fld('GitHub Token（仅需勾选 gist 权限）', `<input id="g-tk" type="password" class="inp" placeholder="粘贴 ghp_... 或 github_pat_..." value="${esc(tkVal)}" />`)}
+            ${fld(auth.token ? 'GitHub Token（已保存 · 留空保持不变，粘贴新值可替换）' : 'GitHub Token（仅需勾选 gist 权限）', `<input id="g-tk" type="password" class="inp" placeholder="${auth.token ? '已安全保存 Token（留空保持不变）' : '粘贴 ghp_... 或 github_pat_...'}" value="${esc(tkVal)}" />`)}
             <div class="card soft mt10" style="padding:10px 12px;margin-bottom:0">
-              <div class="row-between mb6"><span class="b" style="font-size:12.5px">🔐 端到端加密口令（AES-256-GCM · 可选）</span><button type="button" class="btn xs ghost" onclick="APP.toggleE2eePassVisible()">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button></div>
-              <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" class="inp sm" placeholder="留空不加密；输入共享口令（至少 6 位）即开启云端加密" value="${esc(pVal)}" />
-              <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" class="inp sm mt6" placeholder="确认加密口令（仅首次开启加密或修改口令时填写）" value="${esc(pConf)}" />
-              <div class="xs mt6">状态：${pass ? '<b class="tx-inc">🔐 已启用本地端到端加密</b>（云端仅存密文）' : (syncLocked ? '<b class="tx-exp">🔒 云端已加密，等待输入口令</b>' : '⚪ 当前明文同步（设置口令后自动升级为密文）')}</div>
-              <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令仅存本机浏览器、绝不上传云端。<b>忘记口令将无法解密云端密文</b>，建议存入 iPhone 密码本 / iCloud 钥匙串。</div>
+              ${(hasKey && !editingPass) ? `
+                <div class="row-between">
+                  <div>
+                    <div class="b tx-inc" style="font-size:12.5px">🔐 端到端加密已启用</div>
+                    <div class="xs mt4">${esc(modeLabel)} · 本机不存明文密码，已保存口令无法回显。</div>
+                  </div>
+                  <button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(true)">🔑 修改口令</button>
+                </div>
+              ` : `
+                <div class="row-between mb6">
+                  <span class="b" style="font-size:12.5px">🔐 ${hasKey ? '设置新加密口令' : '端到端加密口令（AES-256-GCM · 可选）'}</span>
+                  <div class="row" style="gap:4px">
+                    <button type="button" class="btn xs ghost" onclick="APP.toggleE2eePassVisible()">${showPass ? '🙈 隐藏' : '👁️ 显示'}</button>
+                    ${hasKey ? `<button type="button" class="btn xs ghost" onclick="APP.toggleEditE2eePass(false)">取消</button>` : ''}
+                  </div>
+                </div>
+                <input id="g-e2ee" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm" placeholder="${hasKey ? '输入新加密口令（至少 6 位）' : '留空不加密；输入共享口令（至少 6 位）即开启云端加密'}" value="${esc(pVal)}" />
+                <input id="g-e2ee-confirm" type="${showPass ? 'text' : 'password'}" autocomplete="new-password" class="inp sm mt6" placeholder="确认加密口令（仅首次开启加密或改密时填写；拉取解锁无需填）" value="${esc(pConf)}" />
+                <div class="xs mt6">${syncLocked ? '<b class="tx-exp">🔒 云端已加密，等待输入口令解锁</b>' : (hasKey ? '保存后将自动用旧密钥解密合并，再用新口令重加密上传。' : '⚪ 当前明文同步（设置口令后自动升级为密文）')}</div>
+                <div class="xs mt4" style="color:var(--amber-tx)">⚠️ 口令仅用于本机派生不可导出密钥、绝不存明文也不上传云端。<b>忘记口令将无法解密云端密文</b>，建议存入 iPhone 密码本。</div>
+              `}
             </div>
             <div class="row-between mt10"><div class="xs" style="word-break:break-all">连接：${auth.token ? (syncLocked ? '🔴 需输入加密口令' : (auth.dirty === '1' ? '🟡 有本地改动待上传' : (auth.id ? '🟢 自动同步已开启' : '🔵 已填 Token，点下方拉取或上传完成绑定'))) : '⚪ 未配置'}<br/>Gist ID：${esc(auth.id || '首次拉取自动查找 / 首次上传自动创建')}<br/>上次同步：${esc(auth.last || '尚未同步')}</div>${auth.id ? `<button type="button" class="btn xs ghost" onclick="APP.clearGistId()">清除 ID</button>` : ''}</div>
-            <div class="grid2 mt12"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${pVal ? '加密' : ''}上传</button></div>
+            <div class="grid2 mt12"><button type="button" class="btn" onclick="APP.gistPull()">🔄 立即拉取 / 绑定</button><button type="button" class="btn soft" onclick="APP.gistPush()">⬆️ 合并并${(hasKey || pVal) ? '加密' : ''}上传</button></div>
             <div class="xs mt10">💡 <b>第二个人配置</b>：粘贴同一个 Token 和加密口令，点一次「🔄 立即拉取 / 绑定」即可解密同步，之后无需再输密码。</div>`,
         };
       },
@@ -2614,21 +2726,22 @@
     }
     const finishSync = () => { syncInFlight = false; updateSyncButton(); if (pushQueued) { pushQueued = false; pushGist(true); } };
 
-    async function pushGist(silent, prevPass = '') {
+    async function pushGist(silent, prevKey = null) {
+      await ensureE2eeLoaded();
       const auth = getGhAuth(); if (!auth.token) return;
       if (syncInFlight) { pushQueued = true; return; }
       syncInFlight = true; updateSyncButton();
       let mergedRemote = false;
-      const pass = getE2eePass();
+      const curKey = e2eeKey;
       try {
         if (auth.id) {
           let rem = null;
           try { rem = await fetchRemoteGist(auth); } catch (e) {}
           if (rem && !rem.error && rem.content) {
-            const needCheck = !auth.remoteUpdated || !rem.updatedAt || rem.updatedAt !== auth.remoteUpdated || !pass || Boolean(prevPass);
+            const needCheck = !auth.remoteUpdated || !rem.updatedAt || rem.updatedAt !== auth.remoteUpdated || !curKey || Boolean(prevKey);
             if (needCheck) {
-              const unpacked = await unpackCloudContent(rem.content, pass, prevPass);
-              if (unpacked.encrypted && !pass) {
+              const unpacked = await unpackCloudContent(rem.content, curKey, prevKey);
+              if (unpacked.encrypted && !curKey) {
                 const e = new Error('云端账本已加密，禁止明文覆盖，请先输入共享加密口令'); e.code = 'E2EE_REQUIRED'; throw e;
               }
               const before = serializeSafe(state);
@@ -2639,7 +2752,7 @@
           }
         }
         const safeContent = serializeSafe(state);
-        const uploadContent = pass ? await encryptCloudPayload(safeContent, pass) : safeContent;
+        const uploadContent = curKey ? await encryptCloudPayload(safeContent, curKey) : safeContent;
         const res = await fetch(auth.id ? ('https://api.github.com/gists/' + auth.id) : 'https://api.github.com/gists', {
           method: auth.id ? 'PATCH' : 'POST',
           headers: { Authorization: 'Bearer ' + auth.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
@@ -2650,9 +2763,10 @@
         const data = await res.json();
         syncLocked = false; lockHintShown = false;
         setGhAuth({ id: data.id || auth.id, last: new Date().toLocaleString(), remoteUpdated: data.updated_at || '', dirty: '' });
+        if (!silent && ui.modal && ui.modal.type === 'sync') ui.modal.data = {};
         if (!silent || mergedRemote) render(); else updateSyncButton();
-        const encTag = pass ? '🔐 ' : '☁️ ';
-        if (!silent) showToast(mergedRemote ? `${encTag}已合并另一端更新并${pass ? '加密' : ''}同步到云端` : `${encTag}私有云端${pass ? '加密' : ''}同步成功`, 'ok');
+        const encTag = curKey ? '🔐 ' : '☁️ ';
+        if (!silent) showToast(mergedRemote ? `${encTag}已合并另一端更新并${curKey ? '加密' : ''}同步到云端` : `${encTag}私有云端${curKey ? '加密' : ''}同步成功`, 'ok');
         else if (mergedRemote) showToast(`${encTag}已自动合并最新云端变动`, 'ok');
       } catch (e) {
         if (e && (e.code === 'E2EE_REQUIRED' || e.code === 'E2EE_WRONG_PASS')) {
@@ -2665,6 +2779,7 @@
     }
 
     async function pullGist(silent = false) {
+      await ensureE2eeLoaded();
       const auth = getGhAuth();
       if (!auth.token) { if (!silent) showToast('请先填写 GitHub Token', 'err'); return; }
       if (syncInFlight) return;
@@ -2674,7 +2789,7 @@
         const rem = await fetchRemoteGist(auth);
         if (!rem || rem.error) { if (!silent) showToast((rem && rem.error) || '拉取失败', 'err'); return; }
         if (silent && !syncLocked && auth.id && rem.updatedAt && auth.remoteUpdated && rem.updatedAt === auth.remoteUpdated) return;
-        const unpacked = await unpackCloudContent(rem.content, getE2eePass());
+        const unpacked = await unpackCloudContent(rem.content, e2eeKey);
         syncLocked = false; lockHintShown = false;
         const clean = unpacked.data, wasEmpty = isFreshDefaultState(state), prevStr = serializeSafe(state);
         const nextState = silent ? mergeStates(state, clean, false) : normalizeState(clean);
@@ -3201,6 +3316,15 @@
         stampMeta('categoriesUpdatedAt'); commit('已删除二级分类');
       },
 
+      toggleEditE2eePass(on) {
+        if (!ui.modal || ui.modal.type !== 'sync') return;
+        if ($('g-tk')) ui.modal.data.draftTk = $('g-tk').value;
+        ui.modal.data.editingPass = Boolean(on);
+        ui.modal.data.showPass = false;
+        ui.modal.data.draftPass = '';
+        ui.modal.data.draftConf = '';
+        renderModal();
+      },
       toggleE2eePassVisible() {
         if (!ui.modal || ui.modal.type !== 'sync') return;
         ui.modal.data.showPass = !ui.modal.data.showPass;
@@ -3210,25 +3334,30 @@
         renderModal();
       },
       async gistPush() {
-        const tk = ($('g-tk') && $('g-tk').value || '').trim(); if (!tk) return showToast('请先粘贴 GitHub Token', 'err');
-        const oldPass = getE2eePass(), newPass = $('g-e2ee') ? $('g-e2ee').value.trim() : oldPass;
+        await ensureE2eeLoaded();
+        const tk = (($('g-tk') && $('g-tk').value) || '').trim() || getGhAuth().token;
+        if (!tk) return showToast('请先粘贴 GitHub Token', 'err');
+        const prevKey = e2eeKey, prevMode = e2eeStorageMode, prevRec = await idbOp('readonly', s => s.get('e2ee')).catch(() => null);
+        const typedPass = $('g-e2ee') ? $('g-e2ee').value.trim() : '';
         const confPass = $('g-e2ee-confirm') ? $('g-e2ee-confirm').value.trim() : '';
-        if (newPass && newPass !== oldPass) {
-          if (newPass.length < 6) return showToast('加密口令至少需要 6 位字符', 'err');
-          if (confPass !== newPass) return showToast('首次开启或修改加密口令时，请在确认框再输一遍相同口令', 'err');
+        if (typedPass) {
+          if (typedPass.length < 6) return showToast('加密口令至少需要 6 位字符', 'err');
+          if (confPass !== typedPass) return showToast('首次开启或修改加密口令时，请在确认框再输一遍相同口令', 'err');
+          await saveE2eePassphrase(typedPass);
         }
         setGhAuth({ token: tk });
-        setE2eePass(newPass);
-        await pushGist(false, oldPass);
-        if (syncLocked && newPass !== oldPass) setE2eePass(oldPass);
+        await pushGist(false, typedPass ? prevKey : null);
+        if (syncLocked && typedPass) await restoreE2eeKeyObj(prevKey, prevMode, prevRec);
       },
       async gistPull() {
-        const tk = ($('g-tk') && $('g-tk').value || '').trim();
-        const prevPass = getE2eePass(), typedPass = $('g-e2ee') ? $('g-e2ee').value.trim() : prevPass;
+        await ensureE2eeLoaded();
+        const tk = (($('g-tk') && $('g-tk').value) || '').trim() || getGhAuth().token;
         if (tk) setGhAuth({ token: tk });
-        setE2eePass(typedPass);
+        const prevKey = e2eeKey, prevMode = e2eeStorageMode, prevRec = await idbOp('readonly', s => s.get('e2ee')).catch(() => null);
+        const typedPass = $('g-e2ee') ? $('g-e2ee').value.trim() : '';
+        if (typedPass) await saveE2eePassphrase(typedPass);
         await pullGist(false);
-        if (syncLocked && typedPass && typedPass !== prevPass) setE2eePass(prevPass);
+        if (syncLocked && typedPass) await restoreE2eeKeyObj(prevKey, prevMode, prevRec);
       },
       clearGistId() { setGhAuth({ id: '', remoteUpdated: '' }); syncLocked = false; renderModal(); showToast('已清除 Gist ID'); },
 
@@ -3451,7 +3580,14 @@
     // Boot + Automatic Two-Device Sync + iOS PWA Self-Updating Shell
     loadState();
     render();
-    if (getGhAuth().token) setTimeout(() => autoSyncTick(true), 250);
+    ensureE2eeLoaded().then(() => {
+      try {
+        if (typeof localStorage === 'undefined') return;
+        updateSyncButton();
+        if (ui.tab === 'settings') render();
+        if (getGhAuth().token) setTimeout(() => autoSyncTick(true), 200);
+      } catch (e) {}
+    }).catch(() => {});
     if (location.protocol === 'https:' && location.hostname !== 'ledger.test') {
       if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
       (async () => {

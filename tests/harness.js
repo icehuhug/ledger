@@ -12,7 +12,7 @@ const EXPOSE = [
   'STORAGE_KEY', 'TOKEN_KEY', 'GIST_KEY', 'LAST_SYNC_KEY', 'FINNHUB_KEY', 'E2EE_PASS_KEY', 'GIST_FILENAME',
   'DEFAULT_CATEGORIES', 'DEFAULT_ACCOUNTS',
   'esc', 'round2', 'fmtMoney', 'convertAmount', 'shiftMonth', 'shiftPeriod', 'getSubCatIcon',
-  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey', 'getE2eePass', 'setE2eePass', 'isEncryptedEnvelope', 'encryptCloudPayload', 'unpackCloudContent',
+  'sanitizeForCloud', 'serializeSafe', 'getGhAuth', 'setGhAuth', 'getFinnhubKey', 'setFinnhubKey', 'hasE2eeKey', 'getE2eeStorageMode', 'saveE2eePassphrase', 'ensureE2eeLoaded', 'isEncryptedEnvelope', 'encryptCloudPayload', 'unpackCloudContent',
   'buildDefaultState', 'normalizeState', 'mergeStates', 'loadState', 'saveState',
   'computeAccountBalances', 'computeAccountRunningBalances', 'computeNetWorth', 'computeInvestmentPortfolio', 'computeXIRR', 'computeAccountMonthlySeries', 'computeInvestmentPerformance', 'recordHoldingsAutoSnapshot', 'getAccountDisplayValue', 'getPropertyStats', 'getSortedAccountsByFreq', 'parseBatchJsonTransactions', 'buildAiBatchPrompt', 'filterTransactionsForPeriod',
   'summarizeTransactions', 'buildCategoryBreakdown', 'buildTrendSeries',
