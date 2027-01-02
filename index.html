@@ -243,7 +243,7 @@
     'use strict';
 
     // 1. CONSTANTS & DEFAULT TEMPLATES (NO PERSONAL DATA IN PUBLIC REPO)
-    const APP_VERSION = '2026.12.28-r4';
+    const APP_VERSION = '2027.01.02-r1';
     const STORAGE_KEY = 'simple_ledger_pwa_v1';
     const TOKEN_KEY = 'simple_ledger_gh_token';
     const GIST_KEY = 'simple_ledger_gh_gist_id';
@@ -727,7 +727,7 @@
     const pushTx = tx => state.transactions.unshift({
       id: uid('tx'), date: nowDateTimeStr(), cat1: '', cat2: '', accountId: '', fromAccountId: '', toAccountId: '', note: '', ...tx, updatedAt: nowTs(),
     });
-    const commit = (msg, close = true) => { if (close) { ui.modal = null; ui.accPicker = null; } saveState(); render(); if (msg) showToast(msg, 'ok'); };
+    const commit = (msg, close = true) => { if (close) { ui.modal = null; ui.accPicker = null; ui.entry.preferredAccId = ''; } saveState(); render(); if (msg) showToast(msg, 'ok'); };
 
     // 5. CORE ACCOUNTING & ANALYTICS ENGINE
     function txDeltaForAccount(t, accId) {
@@ -1557,21 +1557,26 @@
     const defaultFilter = () => ({ q: '', type: 'all', accountId: 'all', currency: 'all', reportDrill: null, detailMode: false, returnTab: '' });
     const ui = {
       tab: 'home', homeMonth: '', entryOpen: true,
-      entry: { type: 'expense', accountId: '', fromAccountId: '', toAccountId: '', cat1: '', cat2: '', amount: '', toAmount: '', date: '', note: '' },
+      entry: { type: 'expense', accountId: '', fromAccountId: '', toAccountId: '', preferredAccId: '', cat1: '', cat2: '', amount: '', toAmount: '', date: '', note: '' },
       filter: defaultFilter(), showAllMonthTx: false,
       report: { granularity: 'month', mode: 'expense', currency: 'ALL', monthKey: '', quarterKey: '', yearKey: '', selectedCat: null },
       invest: { accountId: 'ALL', range: '12m', chartType: 'bar', showTable: false },
       catManageType: 'expense', modal: null, accPicker: null, batchImport: null, importPreview: null, showArchivedAcc: false,
     };
-    function applyTopEntryAccounts(type = ui.entry.type) {
+    function applyTopEntryAccounts(type = ui.entry.type, preferredAccId = '') {
+      const pref = preferredAccId ? getAccountById(preferredAccId) : null;
       if (type === 'transfer') {
         const fList = getSortedAccountsByFreq('transfer_from'), tList = getSortedAccountsByFreq('transfer_to');
-        if (fList[0]) ui.entry.fromAccountId = fList[0].id;
-        const pickTo = tList.find(a => a.id !== ui.entry.fromAccountId) || fList[1] || fList[0];
+        if (pref) ui.entry.fromAccountId = pref.id;
+        else if (fList[0]) ui.entry.fromAccountId = fList[0].id;
+        const pickTo = tList.find(a => a.id !== ui.entry.fromAccountId) || fList.find(a => a.id !== ui.entry.fromAccountId) || fList[0];
         if (pickTo) ui.entry.toAccountId = pickTo.id;
       } else {
-        const list = getSortedAccountsByFreq(type === 'income' ? 'income' : 'expense');
-        if (list[0]) ui.entry.accountId = list[0].id;
+        if (pref) ui.entry.accountId = pref.id;
+        else {
+          const list = getSortedAccountsByFreq(type === 'income' ? 'income' : 'expense');
+          if (list[0]) ui.entry.accountId = list[0].id;
+        }
       }
     }
     function ensureEntryCategory() {
@@ -1777,7 +1782,7 @@
             </div>
           </div>
           <div class="row mb10" style="gap:8px">
-            <button type="button" id="open-entry-btn" class="btn" style="flex:3;padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,.22)" onclick="APP.openEntryModal()">＋ 记一笔</button>
+            <button type="button" id="open-entry-btn" class="btn" style="flex:3;padding:12px 16px;font-size:15px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,.22)" onclick="APP.openEntryModal(null, '${selectedAcc ? esc(selectedAcc.id) : ''}')">＋ 记一笔</button>
             <button type="button" id="open-batch-btn" class="btn soft" style="flex:1;padding:12px 10px;font-size:13.5px;border-radius:14px" onclick="APP.openBatchImportModal()">📥 批量</button>
           </div>
           <div class="card soft" style="padding:10px 12px">
@@ -1822,6 +1827,7 @@
                 <span class="b mono" style="font-size:15px;color:var(--blue-tx)">${selProp ? `当前净值 ${esc(fmtMoney(selProp.equity, selectedAcc.currency))}` : `当前余额 ${esc(fmtMoney(selBal, selectedAcc.currency))}`}</span>
               </div>
             </div>
+            <button type="button" id="acc-entry-btn" class="btn full mb10" style="padding:11px 16px;font-size:14.5px;border-radius:14px;box-shadow:0 4px 14px rgba(47,99,70,.22)" onclick="APP.openEntryModal('expense', '${esc(selectedAcc.id)}')">＋ 记一笔</button>
           ` : ''}
           <div class="card soft" style="padding:8px 10px;margin-bottom:10px"><div class="row">
             <input id="filter-q" type="search" class="inp sm flex1" placeholder="🔍 在当前明细中搜索备注、金额..." value="${esc(f.q)}" oninput="APP.setFilter('q', this.value)" />
@@ -2224,7 +2230,7 @@
                 ${(activeCat1 && activeCat1.children && activeCat1.children.length) ? `<div class="cat-grid mt6">${activeCat1.children.map(sub => `<button type="button" class="cat-chip sub ${sub === e.cat2 ? 'active' : ''}" onclick="APP.selectEntryCat2('${esc(sub)}')"><span>${esc(getSubCatIcon(e.type, activeCat1.name, sub))}</span><span>${esc(sub)}</span></button>`).join('')}</div>` : ''}
               </div>` : ''}
             <div class="col mb8" style="gap:8px">
-              ${fld('时间', `<input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}" onchange="APP.setEntryField('date', this.value, true)" />`)}
+              ${fld('时间', `<input id="entry-date" type="datetime-local" class="inp sm" value="${esc(e.date)}" oninput="APP.setEntryField('date', this.value, true)" onchange="APP.setEntryField('date', this.value, true)" />`)}
               ${fld('备注', `<input id="entry-note" type="text" class="inp sm" placeholder="例如 Costco / 房租 / 午饭..." value="${esc(e.note)}" oninput="APP.setEntryField('note', this.value, true)" />`)}
             </div>
             ${recentMemos.length ? `<div class="memo-chips mb8">${recentMemos.map(m => `<button type="button" class="memo-chip" onclick="APP.pickQuickMemo('${esc(m)}')">${esc(m)}</button>`).join('')}</div>` : ''}
@@ -2875,13 +2881,23 @@
     window.APP = {
       setTab(tab) { if (tab === 'home' && (ui.filter.detailMode || ui.filter.reportDrill)) ui.filter = defaultFilter(); ui.tab = tab; render(); },
       openModal(type, data = {}) { ui.modal = { type, data }; renderModal(); },
-      closeModal() { ui.modal = null; ui.accPicker = null; renderModal(); },
+      closeModal() { ui.modal = null; ui.accPicker = null; ui.entry.preferredAccId = ''; renderModal(); },
       toggleBaseCurrency() { state.baseCurrency = CURRENCY_CODES[(CURRENCY_CODES.indexOf(state.baseCurrency) + 1) % CURRENCY_CODES.length]; stampMeta('settingsUpdatedAt'); commit(`已切换主显示币种为 ${state.baseCurrency}`, false); },
       setBaseCurrency(cur) { state.baseCurrency = normCurrency(cur); stampMeta('settingsUpdatedAt'); commit('', false); },
       shiftHomeMonth(delta) { ui.homeMonth = shiftMonth(ui.homeMonth, delta); ui.filter.reportDrill = null; ui.showAllMonthTx = false; render(); },
 
-      openEntryModal(type) { if (type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; } ui.entry.date = toDatetimeLocal(nowDateTimeStr()); ui.accPicker = null; applyTopEntryAccounts(ui.entry.type); syncUiDefaults(); this.openModal('entry'); },
-      setEntryType(type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; ui.accPicker = null; applyTopEntryAccounts(type); ensureEntryCategory(); renderModal(); },
+      openEntryModal(type, defaultAccId = '') {
+        if (type) { ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; }
+        ui.entry.preferredAccId = (defaultAccId && getAccountById(defaultAccId)) ? defaultAccId : '';
+        ui.entry.date = toDatetimeLocal(nowDateTimeStr()); ui.accPicker = null;
+        applyTopEntryAccounts(ui.entry.type, ui.entry.preferredAccId); syncUiDefaults(); this.openModal('entry');
+      },
+      setEntryType(type) {
+        ui.entry.type = type; ui.entry.cat1 = ''; ui.entry.cat2 = ''; ui.accPicker = null;
+        applyTopEntryAccounts(type, ui.entry.preferredAccId); ensureEntryCategory();
+        if (type === 'transfer' && ui.entry.amount) this.recalcCrossToAmount();
+        renderModal();
+      },
       openAccountPicker(field, scene, target = 'entry', batchIdx = -1) {
         if (target === 'editTx' && ui.modal && ui.modal.type === 'editTx') this._stashEditTxDraft();
         ui.accPicker = { target, field, batchIdx, scene, cur: 'ALL', q: '', grouped: false };
@@ -2903,7 +2919,7 @@
       },
       setAccPickerFilter(k, v) { if (!ui.accPicker) return; ui.accPicker[k] = v; renderModal(); if (k === 'q' && $('acc-pick-q')) { $('acc-pick-q').focus(); $('acc-pick-q').setSelectionRange(v.length, v.length); } },
       toggleAccPickerGrouped() { if (!ui.accPicker) return; ui.accPicker.grouped = !ui.accPicker.grouped; renderModal(); },
-      setEntryField(field, val, silent = false) { ui.entry[field] = val; if (!silent) { if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) this.recalcCrossToAmount(); renderModal(); } },
+      setEntryField(field, val, silent = false) { ui.entry[field] = val; if (field === 'accountId' || field === 'fromAccountId') ui.entry.preferredAccId = ''; if (!silent) { if ((field === 'fromAccountId' || field === 'toAccountId') && ui.entry.amount) this.recalcCrossToAmount(); renderModal(); } },
       recalcCrossToAmount() {
         const fA = getAccountById(ui.entry.fromAccountId), tA = getAccountById(ui.entry.toAccountId), amt = parseFloat(ui.entry.amount);
         ui.entry.toAmount = (fA && tA && fA.currency !== tA.currency && amt > 0) ? String(round2(convertAmount(amt, fA.currency, tA.currency, state.fx))) : '';
@@ -2931,9 +2947,12 @@
           pushTx({ type: 'transfer', date: dt, fromAccountId: fA.id, toAccountId: tA.id, currency: fA.currency, amount: amt, toCurrency: tA.currency, toAmount: toAmt, fxRate: isCross ? round4(toAmt / amt) : undefined, note });
         } else {
           const acc = getAccountById(e.accountId); if (!acc) return showToast('请先选择一个账户', 'err');
-          pushTx({ type: e.type, date: dt, cat1: e.cat1 || (e.type === 'income' ? '其他收入' : '其他杂项'), cat2: e.cat2 || '', accountId: acc.id, currency: acc.currency, amount: amt, note });
+          const cat1 = e.cat1 || (e.type === 'income' ? '其他收入' : '其他杂项'), cat2 = e.cat2 || '';
+          ui.entry.cat1 = cat1; ui.entry.cat2 = cat2;
+          pushTx({ type: e.type, date: dt, cat1, cat2, accountId: acc.id, currency: acc.currency, amount: amt, note });
         }
-        ui.homeMonth = monthOnly(dt); ui.entry.amount = ''; ui.entry.toAmount = ''; ui.entry.note = ''; ui.entry.date = toDatetimeLocal(nowDateTimeStr());
+        ui.homeMonth = monthOnly(dt); ui.entry.amount = ''; ui.entry.toAmount = ''; ui.entry.note = '';
+        ui.entry.date = keepOpen ? toDatetimeLocal(dt) : toDatetimeLocal(nowDateTimeStr());
         commit('✅ 已记账', !keepOpen);
       },
 

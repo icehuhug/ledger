@@ -1557,3 +1557,105 @@ test('28. E2EE (AES-256-GCM): backward-compatible upgrade, anti-downgrade lock, 
     devB.close();
   }
 });
+
+test('29. Account detail quick entry defaults to viewed account; 再记一笔 preserves previous date, account, categories, and type', async () => {
+  const app = await loadApp();
+  try {
+    const { T, APP, $, document } = app;
+    const accA = T.state.accounts[0]; // AUD
+    const accB = T.state.accounts[1]; // CNY
+    // Give accA high recent frequency so accB is NOT top-ranked by frequency
+    T.state.transactions = [
+      { id: 'f1', type: 'expense', date: '2027-01-02 10:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accA.id, currency: accA.currency, amount: 30, note: '' },
+      { id: 'f2', type: 'expense', date: '2027-01-02 11:00:00', cat1: '食品酒水', cat2: '买菜做饭', accountId: accA.id, currency: accA.currency, amount: 40, note: '' },
+      { id: 'f3', type: 'income',  date: '2027-01-02 12:00:00', cat1: '职业收入', cat2: '工资收入', accountId: accA.id, currency: accA.currency, amount: 500, note: '' },
+    ];
+
+    // 1. Open single-account detail view for accB -> shows #acc-entry-btn, hides monthly hero
+    APP.jumpToAccountTx(accB.id);
+    const accEntryBtn = document.getElementById('acc-entry-btn');
+    assert.ok(accEntryBtn, 'Account detail view shows ＋ 记一笔 button');
+    assert.equal(document.querySelector('.card.hero'), null, 'Monthly hero stays hidden in account detail view');
+    accEntryBtn.click();
+
+    // Entry modal defaults to viewed account accB (NOT higher-frequency accA!)
+    assert.equal(T.ui.modal.type, 'entry');
+    assert.equal(T.ui.entry.type, 'expense');
+    assert.equal(T.ui.entry.accountId, accB.id, 'Default expense account is the viewed account');
+
+    // Switching to income or transfer inside this modal keeps accB as default account
+    APP.setEntryType('income');
+    assert.equal(T.ui.entry.accountId, accB.id, 'Switching to income preserves viewed account');
+    APP.setEntryType('transfer');
+    assert.equal(T.ui.entry.fromAccountId, accB.id, 'Switching to transfer defaults fromAccount to viewed account');
+    assert.notEqual(T.ui.entry.toAccountId, accB.id, 'Transfer toAccount differs from fromAccount');
+
+    // 2. 「再记一笔」 for expense preserves previous time, account, cat1, cat2, and type
+    APP.setEntryType('expense');
+    APP.selectEntryCat1('购物消费');
+    APP.selectEntryCat2('日常用品');
+    APP.setEntryField('date', '2026-11-15T18:45', true);
+    APP.onEntryAmountInput('88.50');
+    APP.setEntryField('note', '第一笔', true);
+    APP.submitEntry(true); // 再记一笔
+
+    assert.equal(T.ui.modal.type, 'entry', 'Modal stays open after 再记一笔');
+    assert.equal(T.ui.entry.type, 'expense');
+    assert.equal(T.ui.entry.accountId, accB.id);
+    assert.equal(T.ui.entry.cat1, '购物消费');
+    assert.equal(T.ui.entry.cat2, '日常用品');
+    assert.equal(T.ui.entry.date, '2026-11-15T18:45', '再记一笔 preserves previous entry date/time');
+    assert.equal($('entry-date').value, '2026-11-15T18:45');
+    assert.equal(T.ui.entry.amount, '', 'Amount cleared for next entry');
+    assert.equal(T.ui.entry.note, '', 'Note cleared for next entry');
+
+    // Record 2nd entry immediately (only entering amount) -> inherits exact date, account, cat1, cat2, type!
+    APP.onEntryAmountInput('12.50');
+    APP.submitEntry(false); // 保存支出
+    assert.equal(T.ui.modal, null);
+    const tx2 = T.state.transactions[0];
+    assert.equal(tx2.type, 'expense');
+    assert.equal(tx2.accountId, accB.id);
+    assert.equal(tx2.cat1, '购物消费');
+    assert.equal(tx2.cat2, '日常用品');
+    assert.equal(tx2.date, '2026-11-15 18:45:00');
+    assert.equal(tx2.amount, 12.5);
+
+    // 3. 「再记一笔」 also preserves transfer type, both accounts, and custom date
+    APP.openEntryModal('transfer');
+    APP.setEntryField('fromAccountId', accB.id);
+    APP.setEntryField('toAccountId', accA.id);
+    APP.setEntryField('date', '2026-10-08T09:15', true);
+    APP.onEntryAmountInput('469');
+    APP.submitEntry(true); // 再记一笔
+    assert.equal(T.ui.entry.type, 'transfer');
+    assert.equal(T.ui.entry.fromAccountId, accB.id);
+    assert.equal(T.ui.entry.toAccountId, accA.id);
+    assert.equal(T.ui.entry.date, '2026-10-08T09:15');
+    assert.equal(T.ui.entry.amount, '');
+    assert.equal(T.ui.entry.toAmount, '');
+
+    // 4. 「再记一笔」 preserves income type, account, cat1, cat2, and custom date
+    APP.setEntryType('income');
+    APP.setEntryField('accountId', accA.id);
+    APP.selectEntryCat1('职业收入');
+    APP.selectEntryCat2('奖金收入');
+    APP.setEntryField('date', '2026-09-30T20:00', true);
+    APP.onEntryAmountInput('1000');
+    APP.submitEntry(true);
+    assert.equal(T.ui.entry.type, 'income');
+    assert.equal(T.ui.entry.accountId, accA.id);
+    assert.equal(T.ui.entry.cat1, '职业收入');
+    assert.equal(T.ui.entry.cat2, '奖金收入');
+    assert.equal(T.ui.entry.date, '2026-09-30T20:00');
+    APP.closeModal();
+
+    // Closing modal resets preferredAccId so Home entry returns to normal frequency ranking
+    APP.setTab('home');
+    APP.openEntryModal('expense');
+    assert.equal(T.ui.entry.accountId, accA.id, 'Normal Home entry returns to frequency-ranked top account');
+    assert.equal(app.errors.length, 0);
+  } finally {
+    app.close();
+  }
+});
